@@ -44,6 +44,7 @@ import { HappyHourDiscountsSection } from './HappyHourDiscountsSection';
 import { RestaurantCouponSection } from './RestaurantCouponSection';
 import { MinimumOrderSettingsCard } from './MinimumOrderSettingsCard';
 import { DailyOrderCapacityCard } from './DailyOrderCapacityCard';
+import { OrderPauseControl } from './OrderPauseControl';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type {
@@ -538,7 +539,8 @@ export function RestaurantDashboardView() {
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
       headerActions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <OrderPauseControl restaurant={myRestaurant} orders={restOrders} />
           {activeHoliday && (
             <StatusBadge status="cancelled" label={`Temporarily Closed: ${activeHoliday.name}`} />
           )}

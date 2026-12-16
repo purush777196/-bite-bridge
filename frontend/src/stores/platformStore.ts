@@ -95,6 +95,12 @@ import {
   validateDailyCapacityConfig,
   type DailyCapacityConfigInput,
 } from '@/utils/dailyOrderCapacity';
+import {
+  buildOrderPauseRecord,
+  evaluateOrderPauseStatus,
+  validatePauseInput,
+  type OrderPauseInput,
+} from '@/utils/orderPause';
 
 export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
@@ -234,6 +240,8 @@ interface PlatformState {
     restaurantId: string,
     config: DailyCapacityConfigInput
   ) => ActionResult;
+  pauseRestaurantOrders: (restaurantId: string, input: OrderPauseInput) => ActionResult;
+  resumeRestaurantOrders: (restaurantId: string) => ActionResult;
   replyToReview: (reviewId: string, userId: string, userName: string, comment: string) => void;
 
   // Delivery Partner & Delivery Manager Workflow
@@ -809,7 +817,15 @@ export const usePlatformStore = create<PlatformState>()(
         }
         const restaurant = get().restaurants.find((r) => r.id === order.restaurantId);
         if (restaurant) {
-          const cap = evaluateDailyOrderCapacity(restaurant, get().orders, new Date());
+          const nowDate = new Date();
+          const pauseStatus = evaluateOrderPauseStatus(restaurant, nowDate);
+          if (pauseStatus.isPaused) {
+            return {
+              ok: false,
+              message: `Order acceptance is temporarily paused (${pauseStatus.reason}). Resume orders to accept new requests.`,
+            };
+          }
+          const cap = evaluateDailyOrderCapacity(restaurant, get().orders, nowDate);
           if (cap.capacityReached) {
             return {
               ok: false,
@@ -1652,6 +1668,42 @@ export const usePlatformStore = create<PlatformState>()(
           ),
         }));
         return { ok: true, message: 'Daily order capacity settings saved!' };
+      },
+
+      pauseRestaurantOrders: (restaurantId, input) => {
+        const err = validatePauseInput(input);
+        if (err) return { ok: false, message: err };
+        const exists = get().restaurants.some((r) => r.id === restaurantId);
+        if (!exists) return { ok: false, message: 'Restaurant not found.' };
+        const now = new Date();
+        const orderPause = buildOrderPauseRecord(input, now);
+        set((state) => ({
+          restaurants: state.restaurants.map((r) =>
+            r.id === restaurantId
+              ? { ...r, orderPause, updatedAt: now.toISOString() }
+              : r
+          ),
+        }));
+        return {
+          ok: true,
+          message:
+            input.durationMinutes !== null
+              ? `New orders paused for ${input.durationMinutes} mins (${input.reason}).`
+              : `New orders paused until manually resumed (${input.reason}).`,
+        };
+      },
+
+      resumeRestaurantOrders: (restaurantId) => {
+        const exists = get().restaurants.some((r) => r.id === restaurantId);
+        if (!exists) return { ok: false, message: 'Restaurant not found.' };
+        set((state) => ({
+          restaurants: state.restaurants.map((r) =>
+            r.id === restaurantId
+              ? { ...r, orderPause: undefined, updatedAt: new Date().toISOString() }
+              : r
+          ),
+        }));
+        return { ok: true, message: 'Order acceptance resumed!' };
       },
 
       replyToReview: (reviewId, userId, userName, comment) => {

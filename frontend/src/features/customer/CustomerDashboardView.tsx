@@ -31,6 +31,7 @@ import { Modal } from '@/components/ui/Modal';
 import { ReviewsAndLoyaltySection } from '@/features/customer/ReviewsAndLoyaltySection';
 import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
 import { RecentSearchBar } from '@/features/customer/RecentSearchBar';
+import { TrendingFoodSection } from '@/features/customer/TrendingFoodSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { Address, FoodItem, PaymentMethod } from '@/types';
@@ -258,6 +259,12 @@ export function CustomerDashboardView() {
           />
           <AiMealConcierge
             foodItems={foodItems}
+            restaurants={restaurants}
+            onSelectFood={(item) => setSelectedFood(item)}
+          />
+          <TrendingFoodSection
+            foodItems={foodItems}
+            orders={orders}
             restaurants={restaurants}
             onSelectFood={(item) => setSelectedFood(item)}
           />

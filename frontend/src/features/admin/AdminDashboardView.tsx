@@ -30,6 +30,7 @@ import { AdminOverviewSection } from '@/features/admin/AdminOverviewSection';
 import { AdminUsersSection } from '@/features/admin/AdminUsersSection';
 import { AdminApprovalsSection } from '@/features/admin/AdminApprovalsSection';
 import { AdminOperationsSection } from '@/features/admin/AdminOperationsSection';
+import { AdminQuickSearch } from '@/features/admin/AdminQuickSearch';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
@@ -195,6 +196,15 @@ export function AdminDashboardView() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
     >
+      <div className="mb-4 flex justify-end">
+        <AdminQuickSearch
+          orders={orders}
+          users={users}
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          onNavigateTab={setActiveTab}
+        />
+      </div>
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <KPICard title="Customers" value={customers.length} subtitle="Active accounts" icon={<Users className="h-5 w-5" />} accent="navy" />
         <KPICard title="Restaurants" value={restaurants.length} subtitle={`${pendingRestaurants.length} pending KYC`} icon={<Store className="h-5 w-5" />} accent="orange" />

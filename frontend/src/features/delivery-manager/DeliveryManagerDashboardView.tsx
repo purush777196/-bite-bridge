@@ -22,7 +22,7 @@ import { OrdersBarChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { Delivery } from '@/types';
-import { exportToCSV, formatCurrency } from '@/utils';
+import { exportToCSV, formatCurrency, formatDateTime } from '@/utils';
 
 const ZONE_CHART = [
   { label: 'Indiranagar', orders: 24 },
@@ -36,6 +36,7 @@ export function DeliveryManagerDashboardView() {
   const {
     deliveries,
     deliveryPartners,
+    riderAvailabilityHistory,
     deliveryZones,
     users,
     settings,
@@ -327,6 +328,36 @@ export function DeliveryManagerDashboardView() {
             })}
           </div>
         )
+      )}
+
+      {activeTab === 'partners' && (
+        <div className="mt-6 rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+            Recent Availability History
+          </h2>
+          {riderAvailabilityHistory.length === 0 ? (
+            <EmptyState
+              title="No availability changes yet"
+              description="Rider online/offline status transitions will appear here."
+            />
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {riderAvailabilityHistory.map((ev) => (
+                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-heading font-bold text-slate-900 dark:text-white">
+                      {getPartnerName(ev.partnerId)}
+                    </span>
+                    <StatusBadge status={ev.isOnline ? 'online' : 'offline'} />
+                  </div>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {formatDateTime(ev.changedAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === 'zones' && (

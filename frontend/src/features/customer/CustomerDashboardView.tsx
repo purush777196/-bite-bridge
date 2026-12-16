@@ -35,6 +35,7 @@ import { DietaryPreferencesBar } from '@/features/customer/DietaryPreferencesBar
 import { RecentSearchBar } from '@/features/customer/RecentSearchBar';
 import { TrendingFoodSection } from '@/features/customer/TrendingFoodSection';
 import { getAllergenDisclosure, matchesAllergenExclusion } from '@/lib/allergenFilters';
+import { DEFAULT_MAX_PRICE, DEFAULT_MIN_PRICE, matchesPriceRange } from '@/lib/priceRangeFilter';
 import { matchesDietaryPreferences, type DietaryPreference } from '@/lib/dietaryPreferences';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
@@ -79,7 +80,8 @@ export function CustomerDashboardView() {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCuisine, setSelectedCuisine] = useState('All');
-  const [maxPrice, setMaxPrice] = useState(600);
+  const [minPrice, setMinPrice] = useState(DEFAULT_MIN_PRICE);
+  const [maxPrice, setMaxPrice] = useState(DEFAULT_MAX_PRICE);
   const [minRating, setMinRating] = useState(0);
   const [dietaryPrefs, setDietaryPrefs] = useState<DietaryPreference[]>([]);
   const [excludedAllergens, setExcludedAllergens] = useState<string[]>([]);
@@ -125,6 +127,7 @@ export function CustomerDashboardView() {
     const controller = new AbortController();
     const params = new URLSearchParams({
       cuisine: selectedCuisine,
+      minPrice: String(minPrice),
       maxPrice: String(maxPrice),
       minRating: String(minRating),
     });
@@ -138,7 +141,7 @@ export function CustomerDashboardView() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [selectedCuisine, maxPrice, minRating, searchQuery, selectedRestId]);
+  }, [selectedCuisine, minPrice, maxPrice, minRating, searchQuery, selectedRestId]);
 
   const cuisines = useMemo(() => {
     const s = new Set<string>(['All']);
@@ -162,7 +165,7 @@ export function CustomerDashboardView() {
   const filteredFoods = useMemo(() => {
     return foodItems.filter((f) => {
       if (selectedRestId && f.restaurantId !== selectedRestId) return false;
-      if (f.price > maxPrice) return false;
+      if (!matchesPriceRange(f.price, minPrice, maxPrice)) return false;
       if (f.rating < minRating) return false;
       if (!matchesDietaryPreferences(f, dietaryPrefs, restaurants)) return false;
       if (!matchesAllergenExclusion(f, excludedAllergens, hideUnknownAllergens)) return false;
@@ -172,7 +175,7 @@ export function CustomerDashboardView() {
       }
       return true;
     });
-  }, [foodItems, selectedRestId, maxPrice, minRating, dietaryPrefs, excludedAllergens, hideUnknownAllergens, restaurants, searchQuery]);
+  }, [foodItems, selectedRestId, minPrice, maxPrice, minRating, dietaryPrefs, excludedAllergens, hideUnknownAllergens, restaurants, searchQuery]);
 
   // Cart Totals
   const cartSubtotal = cart.reduce((sum, item) => {
@@ -309,11 +312,43 @@ export function CustomerDashboardView() {
                 </button>
               ))}
             </div>
-            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+              <label className="flex items-center gap-1.5">
+                <span>Min ₹</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={maxPrice}
+                  step={25}
+                  value={minPrice}
+                  onChange={(e) => setMinPrice(Math.max(0, Math.min(Number(e.target.value) || 0, maxPrice)))}
+                  className="w-16 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
               <label className="flex items-center gap-2">
                 <span>Max ₹{maxPrice}</span>
-                <input type="range" min={150} max={600} step={50} value={maxPrice} onChange={(e) => setMaxPrice(Number(e.target.value))} className="accent-[#F97316]" />
+                <input
+                  type="range"
+                  min={Math.max(150, minPrice)}
+                  max={1000}
+                  step={50}
+                  value={maxPrice}
+                  onChange={(e) => setMaxPrice(Math.max(minPrice, Number(e.target.value)))}
+                  className="accent-[#F97316]"
+                />
               </label>
+              {(minPrice !== DEFAULT_MIN_PRICE || maxPrice !== DEFAULT_MAX_PRICE) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMinPrice(DEFAULT_MIN_PRICE);
+                    setMaxPrice(DEFAULT_MAX_PRICE);
+                  }}
+                  className="text-[11px] font-semibold text-[#F97316] hover:underline"
+                >
+                  Reset Price
+                </button>
+              )}
               <select
                 value={minRating}
                 onChange={(e) => setMinRating(Number(e.target.value))}

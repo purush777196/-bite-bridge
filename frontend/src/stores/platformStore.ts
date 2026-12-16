@@ -198,7 +198,7 @@ interface PlatformState {
   updateDeliveryZone: (id: string, patch: Partial<DeliveryZone>) => void;
 
   // Admin, Finance, Support & Marketing
-  toggleUserActive: (userId: string, actorId: string) => void;
+  toggleUserActive: (userId: string, actorId: string) => ActionResult;
   verifyRestaurant: (restaurantId: string, verified: boolean, actorId: string) => void;
   updateRestaurantCommission: (restaurantId: string, commissionRate: number, actorId: string) => void;
   verifyDeliveryPartner: (partnerId: string, verified: boolean, actorId: string) => void;
@@ -1302,21 +1302,32 @@ export const usePlatformStore = create<PlatformState>()(
 
       toggleUserActive: (userId, actorId) => {
         const target = get().users.find((u) => u.id === userId);
-        if (!target) return;
+        if (!target) return { ok: false, message: 'User account not found.' };
+        if (userId === actorId && target.isActive) {
+          return { ok: false, message: 'You cannot suspend your own administrator account.' };
+        }
+        const nextActive = !target.isActive;
+        const nextStatus: User['accountStatus'] = nextActive ? 'active' : 'suspended';
         set((state) => ({
-          users: state.users.map((u) => (u.id === userId ? { ...u, isActive: !u.isActive } : u)),
+          users: state.users.map((u) =>
+            u.id === userId ? { ...u, isActive: nextActive, accountStatus: nextStatus } : u
+          ),
           auditLogs: [
             createAudit(
               actorId,
               state.users,
-              target.isActive ? 'SUSPENDED_USER' : 'ACTIVATED_USER',
+              nextActive ? 'ACTIVATED_USER' : 'SUSPENDED_USER',
               'User',
               userId,
-              `${target.isActive ? 'Suspended' : 'Activated'} account ${target.email}`
+              `${nextActive ? 'Reactivated' : 'Suspended'} demo account ${target.email}`
             ),
             ...state.auditLogs,
           ],
         }));
+        return {
+          ok: true,
+          message: `${target.name} has been ${nextActive ? 'reactivated' : 'suspended'}.`,
+        };
       },
 
       verifyRestaurant: (restaurantId, verified, actorId) => {

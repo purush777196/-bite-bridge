@@ -805,6 +805,75 @@ export function DeliveryManagerDashboardView() {
               })()
             )}
           </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Rider Delivery Status Breakdown</h2>
+            {deliveryPartners.length === 0 ? (
+              <EmptyState
+                title="No riders available"
+                description="Status breakdown will appear once riders are registered."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <th className="pb-2.5 font-semibold">Rider</th>
+                      <th className="pb-2.5 font-semibold">Assigned</th>
+                      <th className="pb-2.5 font-semibold">Accepted</th>
+                      <th className="pb-2.5 font-semibold">Picked Up</th>
+                      <th className="pb-2.5 font-semibold">Out</th>
+                      <th className="pb-2.5 font-semibold">Delivered</th>
+                      <th className="pb-2.5 font-semibold">Cancelled</th>
+                      <th className="pb-2.5 font-semibold">Failed</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {deliveryPartners
+                      .map((p) => {
+                        const riderDeliveries = deliveries.filter((d) => d.deliveryPartnerId === p.id);
+                        const counts = {
+                          assigned: riderDeliveries.filter((d) => d.status === 'assigned').length,
+                          accepted: riderDeliveries.filter((d) => d.status === 'accepted').length,
+                          picked_up: riderDeliveries.filter((d) => d.status === 'picked_up').length,
+                          out_for_delivery: riderDeliveries.filter((d) => d.status === 'out_for_delivery').length,
+                          delivered: riderDeliveries.filter((d) => d.status === 'delivered').length,
+                          cancelled: riderDeliveries.filter((d) => d.status === 'cancelled').length,
+                          failed: riderDeliveries.filter((d) => d.status === 'failed').length,
+                        };
+                        const activeCount =
+                          counts.assigned + counts.accepted + counts.picked_up + counts.out_for_delivery;
+                        return { id: p.id, name: getPartnerName(p.id), counts, activeCount };
+                      })
+                      .sort((a, b) => b.activeCount - a.activeCount || a.name.localeCompare(b.name))
+                      .map((r) => (
+                        <tr
+                          key={`status-breakdown-${r.id}`}
+                          className={r.activeCount >= 2 ? 'bg-orange-50/40 dark:bg-orange-500/5' : undefined}
+                        >
+                          <td className="py-2.5 font-heading font-bold text-slate-900 dark:text-white">
+                            <div className="flex items-center gap-2">
+                              <span>{r.name}</span>
+                              {r.activeCount >= 2 && (
+                                <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-[#F97316] dark:bg-orange-500/20">
+                                  {r.activeCount} active
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{r.counts.assigned}</td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{r.counts.accepted}</td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{r.counts.picked_up}</td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{r.counts.out_for_delivery}</td>
+                          <td className="py-2.5 font-semibold text-[#16A34A]">{r.counts.delivered}</td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{r.counts.cancelled}</td>
+                          <td className="py-2.5 text-rose-600">{r.counts.failed}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

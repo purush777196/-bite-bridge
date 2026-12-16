@@ -158,6 +158,7 @@ export function AdminOverviewSection({
   const [customEnd, setCustomEnd] = useState('');
   const [statusChartFilter, setStatusChartFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [topRestSort, setTopRestSort] = useState<'orders' | 'revenue' | 'rating'>('orders');
+  const [topPartnerSort, setTopPartnerSort] = useState<'completed' | 'rating' | 'active'>('completed');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -325,6 +326,36 @@ export function AdminOverviewSection({
       })
       .slice(0, 5);
   }, [restaurants, filteredOrders, topRestSort]);
+
+  const topPartners = useMemo(() => {
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const agg = new Map<string, { completed: number; active: number }>();
+    for (const o of filteredOrders) {
+      if (!o.deliveryPartnerId) continue;
+      const cur = agg.get(o.deliveryPartnerId) ?? { completed: 0, active: 0 };
+      if (o.status === 'delivered') cur.completed += 1;
+      else if (o.status !== 'cancelled') cur.active += 1;
+      agg.set(o.deliveryPartnerId, cur);
+    }
+    return deliveryPartners
+      .map((p) => {
+        const stats = agg.get(p.id) ?? { completed: 0, active: 0 };
+        const pUser = userMap.get(p.userId);
+        return {
+          partner: p,
+          name: pUser?.name ?? p.id,
+          completed: stats.completed,
+          active: stats.active,
+          rating: p.rating,
+        };
+      })
+      .sort((a, b) => {
+        if (topPartnerSort === 'rating') return b.rating - a.rating;
+        if (topPartnerSort === 'active') return b.active - a.active;
+        return b.completed - a.completed;
+      })
+      .slice(0, 5);
+  }, [deliveryPartners, users, filteredOrders, topPartnerSort]);
 
   const recentOrders = useMemo(
     () =>
@@ -631,7 +662,8 @@ export function AdminOverviewSection({
             </div>
           </div>
 
-          {/* Top Restaurants Widget */}
+          {/* Top Restaurants & Top Delivery Partners Widgets */}
+          <div className="grid gap-6 lg:grid-cols-2">
           <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -686,6 +718,64 @@ export function AdminOverviewSection({
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Top Delivery Partners Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Top Delivery Partners</h3>
+                <p className="text-xs text-slate-500">Ranked by {topPartnerSort} for selected period</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={topPartnerSort}
+                  onChange={(e) => setTopPartnerSort(e.target.value as typeof topPartnerSort)}
+                  aria-label="Sort top delivery partners"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="completed">Most Completed</option>
+                  <option value="rating">Highest Rating</option>
+                  <option value="active">Most Active</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('partners')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {topPartners.length === 0 ? (
+              <EmptyState title="No delivery partner data" description="No delivery partners available to rank." />
+            ) : (
+              <div className="space-y-2.5">
+                {topPartners.map(({ partner: p, name, completed, active, rating }, idx) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-xs dark:border-slate-800"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-[#F97316]">
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">{name}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {completed} completed • {active} active • ★ {rating ? rating.toFixed(1) : 'N/A'}
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      status={p.isVerified ? (p.isOnline ? 'active' : 'inactive') : 'pending'}
+                      label={p.isVerified ? (p.isOnline ? 'Online' : 'Offline') : 'Pending KYC'}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           </div>
 
           {/* Recent Activity */}

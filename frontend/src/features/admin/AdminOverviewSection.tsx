@@ -164,6 +164,9 @@ export function AdminOverviewSection({
   const [alertTab, setAlertTab] = useState<'all' | 'awaiting' | 'unassigned'>('all');
   const [miniRevRange, setMiniRevRange] = useState<'7d' | '30d' | 'this_month'>('30d');
   const [custGrowthRange, setCustGrowthRange] = useState<'7d' | '30d' | 'this_month'>('30d');
+  const [comparedRestaurantIds, setComparedRestaurantIds] = useState<string[]>(() =>
+    restaurants.slice(0, 2).map((r) => r.id)
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -468,6 +471,24 @@ export function AdminOverviewSection({
       series: Array.from(buckets.values()),
     };
   }, [users, custGrowthRange, referenceNow]);
+
+  const comparedRestaurants = useMemo(() => {
+    return comparedRestaurantIds
+      .map((id) => restaurants.find((r) => r.id === id))
+      .filter((r): r is Restaurant => Boolean(r))
+      .map((r) => {
+        const rOrders = filteredOrders.filter((o) => o.restaurantId === r.id);
+        const completed = rOrders.filter((o) => o.status === 'delivered').length;
+        const grossOrderValue = rOrders.reduce((s, o) => s + o.total, 0);
+        return {
+          restaurant: r,
+          totalOrders: rOrders.length,
+          completedOrders: completed,
+          grossOrderValue,
+          rating: r.rating,
+        };
+      });
+  }, [comparedRestaurantIds, restaurants, filteredOrders]);
 
   const recentOrders = useMemo(
     () =>
@@ -824,6 +845,106 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Restaurant Performance Comparison Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Restaurant Performance Comparison</h3>
+                <p className="text-xs text-slate-500">
+                  Compare up to 3 restaurants for {DATE_RANGE_LABELS[dateRange].toLowerCase()}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {comparedRestaurantIds.length < 3 && (
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      if (id && !comparedRestaurantIds.includes(id) && comparedRestaurantIds.length < 3) {
+                        setComparedRestaurantIds((prev) => [...prev, id]);
+                      }
+                    }}
+                    aria-label="Add restaurant to compare"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">+ Add restaurant...</option>
+                    {restaurants
+                      .filter((r) => !comparedRestaurantIds.includes(r.id))
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View Restaurants <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {comparedRestaurants.length > 0 && (
+              <div className="mb-3 flex flex-wrap gap-2">
+                {comparedRestaurants.map(({ restaurant: r }) => (
+                  <span
+                    key={r.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    {r.name}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setComparedRestaurantIds((prev) => prev.filter((id) => id !== r.id))
+                      }
+                      aria-label={`Remove ${r.name} from comparison`}
+                      className="text-slate-400 hover:text-red-500"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {comparedRestaurants.length === 0 ? (
+              <EmptyState
+                title="No restaurants selected"
+                description="Select up to 3 restaurants above to compare their performance."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-100 text-[11px] font-bold uppercase text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-4">Restaurant</th>
+                      <th className="py-2 px-3">Total Orders</th>
+                      <th className="py-2 px-3">Completed</th>
+                      <th className="py-2 px-3">Gross Order Value</th>
+                      <th className="py-2 pl-3">Avg Rating</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {comparedRestaurants.map((row) => (
+                      <tr key={row.restaurant.id}>
+                        <td className="py-2.5 pr-4 font-semibold text-slate-900 dark:text-white">
+                          {row.restaurant.name}
+                        </td>
+                        <td className="py-2.5 px-3">{row.totalOrders}</td>
+                        <td className="py-2.5 px-3">{row.completedOrders}</td>
+                        <td className="py-2.5 px-3 font-semibold">{formatCurrency(row.grossOrderValue)}</td>
+                        <td className="py-2.5 pl-3">★ {row.rating ? row.rating.toFixed(1) : 'N/A'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Customer Growth Chart */}

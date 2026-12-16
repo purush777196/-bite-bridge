@@ -68,6 +68,24 @@ export const MOCK_COUPONS: Coupon[] = [
     isActive: true,
     createdAt: '2026-12-01T10:00:00.000Z',
   },
+  {
+    id: 'coup-4',
+    code: 'ROYAL15',
+    name: '15% Off Spice Heritage',
+    description: 'Enjoy 15% off up to ₹180 on orders above ₹399 at Spice Heritage Kitchen.',
+    type: 'percentage',
+    value: 15,
+    minimumOrder: 399,
+    maximumDiscount: 180,
+    usageLimit: 300,
+    usedCount: 64,
+    userLimit: 2,
+    validFrom: '2026-12-01T00:00:00.000Z',
+    validUntil: '2027-01-31T23:59:59.000Z',
+    applicableRestaurants: ['rest-1'],
+    isActive: true,
+    createdAt: '2026-12-05T10:00:00.000Z',
+  },
 ];
 
 export const MOCK_CAMPAIGNS: Campaign[] = [

@@ -80,6 +80,10 @@ import {
 import { STORAGE_KEYS } from '@/constants';
 import { generateId, generateOrderNumber, generateTicketNumber } from '@/utils';
 import { validateHappyHourDiscount } from '@/utils/happyHourDiscounts';
+import {
+  validateRestaurantCouponInput,
+  type RestaurantCouponInput,
+} from '@/utils/restaurantCoupons';
 
 export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
@@ -243,6 +247,9 @@ interface PlatformState {
   updateCampaignStatus: (id: string, status: Campaign['status']) => void;
   addCoupon: (coupon: Omit<Coupon, 'id' | 'usedCount' | 'createdAt'>) => void;
   toggleCouponActive: (id: string) => void;
+  createRestaurantCoupon: (restaurantId: string, input: RestaurantCouponInput) => ActionResult<Coupon>;
+  updateRestaurantCoupon: (id: string, restaurantId: string, input: RestaurantCouponInput) => ActionResult;
+  toggleRestaurantCouponActive: (id: string, restaurantId: string) => ActionResult;
   addBanner: (banner: Omit<PromotionalBanner, 'id'>) => void;
   toggleBannerActive: (id: string) => void;
   broadcastPromoNotification: (title: string, message: string) => void;
@@ -2090,6 +2097,82 @@ export const usePlatformStore = create<PlatformState>()(
         set((state) => ({
           coupons: state.coupons.map((c) => (c.id === id ? { ...c, isActive: !c.isActive } : c)),
         }));
+      },
+
+      createRestaurantCoupon: (restaurantId, input) => {
+        const err = validateRestaurantCouponInput(input, get().coupons, restaurantId);
+        if (err) return { ok: false, message: err };
+        const created: Coupon = {
+          id: generateId('coup-'),
+          code: input.code.trim().toUpperCase(),
+          name: input.name.trim(),
+          description: input.description.trim(),
+          type: input.type,
+          value: Math.round(input.value),
+          minimumOrder: Math.round(input.minimumOrder),
+          maximumDiscount:
+            input.maximumDiscount !== undefined ? Math.round(input.maximumDiscount) : undefined,
+          usageLimit: Math.round(input.usageLimit),
+          usedCount: 0,
+          userLimit: Math.round(input.userLimit),
+          validFrom: input.validFrom,
+          validUntil: input.validUntil,
+          applicableRestaurants: [restaurantId],
+          isActive: input.isActive,
+          createdAt: new Date().toISOString(),
+        };
+        set((state) => ({ coupons: [created, ...state.coupons] }));
+        return { ok: true, message: `Created coupon ${created.code}!`, data: created };
+      },
+
+      updateRestaurantCoupon: (id, restaurantId, input) => {
+        const existing = get().coupons.find(
+          (c) => c.id === id && c.applicableRestaurants?.includes(restaurantId)
+        );
+        if (!existing) return { ok: false, message: 'Restaurant coupon not found.' };
+        const err = validateRestaurantCouponInput(input, get().coupons, restaurantId, id);
+        if (err) return { ok: false, message: err };
+        const normalizedCode = input.code.trim().toUpperCase();
+        set((state) => ({
+          coupons: state.coupons.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  code: normalizedCode,
+                  name: input.name.trim(),
+                  description: input.description.trim(),
+                  type: input.type,
+                  value: Math.round(input.value),
+                  minimumOrder: Math.round(input.minimumOrder),
+                  maximumDiscount:
+                    input.maximumDiscount !== undefined
+                      ? Math.round(input.maximumDiscount)
+                      : undefined,
+                  usageLimit: Math.round(input.usageLimit),
+                  userLimit: Math.round(input.userLimit),
+                  validFrom: input.validFrom,
+                  validUntil: input.validUntil,
+                  isActive: input.isActive,
+                }
+              : c
+          ),
+        }));
+        return { ok: true, message: `Updated coupon ${normalizedCode}!` };
+      },
+
+      toggleRestaurantCouponActive: (id, restaurantId) => {
+        const existing = get().coupons.find(
+          (c) => c.id === id && c.applicableRestaurants?.includes(restaurantId)
+        );
+        if (!existing) return { ok: false, message: 'Restaurant coupon not found.' };
+        const nextActive = !existing.isActive;
+        set((state) => ({
+          coupons: state.coupons.map((c) => (c.id === id ? { ...c, isActive: nextActive } : c)),
+        }));
+        return {
+          ok: true,
+          message: `Coupon ${existing.code} ${nextActive ? 'enabled' : 'disabled'}.`,
+        };
       },
 
       addBanner: (banner) => {

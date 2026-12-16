@@ -41,6 +41,7 @@ import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementS
 import { ComboMealsSection } from './ComboMealsSection';
 import { SpecialMenusSection } from './SpecialMenusSection';
 import { HappyHourDiscountsSection } from './HappyHourDiscountsSection';
+import { RestaurantCouponSection } from './RestaurantCouponSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type {
@@ -143,7 +144,6 @@ export function RestaurantDashboardView() {
     orders,
     inventory,
     kitchenStaff,
-    coupons,
     reviews,
     restaurantAcceptOrder,
     restaurantRejectOrder,
@@ -165,7 +165,6 @@ export function RestaurantDashboardView() {
     updateKitchenStaffStatus,
     updateRestaurantProfile,
     replyToReview,
-    addCoupon,
   } = usePlatformStore();
 
   const myRestaurant = restaurants.find((r) => r.ownerId === user?.id) ?? restaurants[0];
@@ -210,7 +209,6 @@ export function RestaurantDashboardView() {
   const [inventoryFilter, setInventoryFilter] = useState<'all' | 'alerts' | 'low_stock' | 'out_of_stock'>('all');
   const [newStaff, setNewStaff] = useState({ name: '', role: 'Line Cook' as const, shift: 'Morning' as const, phone: '9845000111' });
   const [replyMap, setReplyMap] = useState<Record<string, string>>({});
-  const [newOffer, setNewOffer] = useState({ code: '', name: '', value: 15, minimumOrder: 299 });
 
   // Restaurant profile edit
   const [profileForm, setProfileForm] = useState({
@@ -1399,66 +1397,8 @@ export function RestaurantDashboardView() {
       )}
 
       {activeTab === 'offers' && (
-        <div className="space-y-5">
-          <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
-            <input
-              placeholder="CODE (e.g. SPICE15)"
-              value={newOffer.code}
-              onChange={(e) => setNewOffer({ ...newOffer, code: e.target.value.toUpperCase() })}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs uppercase dark:border-slate-700 dark:bg-slate-800"
-            />
-            <input
-              placeholder="Offer title"
-              value={newOffer.name}
-              onChange={(e) => setNewOffer({ ...newOffer, name: e.target.value })}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            />
-            <input
-              type="number"
-              placeholder="% Off"
-              value={newOffer.value}
-              onChange={(e) => setNewOffer({ ...newOffer, value: Number(e.target.value) })}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!newOffer.code || !newOffer.name) return;
-                addCoupon({
-                  code: newOffer.code,
-                  name: newOffer.name,
-                  description: `${newOffer.value}% off on orders above ₹${newOffer.minimumOrder}`,
-                  type: 'percentage',
-                  value: newOffer.value,
-                  minimumOrder: newOffer.minimumOrder,
-                  maximumDiscount: 150,
-                  usageLimit: 500,
-                  userLimit: 3,
-                  validFrom: new Date().toISOString(),
-                  validUntil: '2027-01-31T23:59:59.000Z',
-                  applicableRestaurants: [restId],
-                  isActive: true,
-                });
-                setNewOffer({ code: '', name: '', value: 15, minimumOrder: 299 });
-                toast.success('Restaurant offer published!');
-              }}
-              className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
-            >
-              Create Offer
-            </button>
-          </div>
-          <div className="grid gap-4 md:grid-cols-3">
-            {coupons.map((c) => (
-              <div key={c.id} className="rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-sm font-bold text-[#F97316]">{c.code}</span>
-                  <StatusBadge status={c.isActive ? 'active' : 'paused'} />
-                </div>
-                <p className="mt-2 font-semibold text-sm">{c.name}</p>
-                <p className="mt-1 text-xs text-slate-500">{c.description}</p>
-              </div>
-            ))}
-          </div>
+        <div className="space-y-6">
+          <RestaurantCouponSection restaurantId={restId} />
 
           <HappyHourDiscountsSection
             restaurantId={restId}

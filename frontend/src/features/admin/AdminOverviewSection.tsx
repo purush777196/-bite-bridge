@@ -157,6 +157,7 @@ export function AdminOverviewSection({
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [statusChartFilter, setStatusChartFilter] = useState<'all' | 'active' | 'completed'>('all');
+  const [topRestSort, setTopRestSort] = useState<'orders' | 'revenue' | 'rating'>('orders');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -298,6 +299,32 @@ export function AdminOverviewSection({
       .sort((a, b) => b.orders - a.orders)
       .slice(0, 6);
   }, [restaurants, filteredOrders]);
+
+  const topRestaurants = useMemo(() => {
+    const agg = new Map<string, { orders: number; revenue: number }>();
+    for (const o of filteredOrders) {
+      const cur = agg.get(o.restaurantId) ?? { orders: 0, revenue: 0 };
+      cur.orders += 1;
+      cur.revenue += o.total;
+      agg.set(o.restaurantId, cur);
+    }
+    return restaurants
+      .map((r) => {
+        const stats = agg.get(r.id) ?? { orders: 0, revenue: 0 };
+        return {
+          restaurant: r,
+          orders: stats.orders,
+          revenue: stats.revenue,
+          rating: r.rating,
+        };
+      })
+      .sort((a, b) => {
+        if (topRestSort === 'revenue') return b.revenue - a.revenue;
+        if (topRestSort === 'rating') return b.rating - a.rating;
+        return b.orders - a.orders;
+      })
+      .slice(0, 5);
+  }, [restaurants, filteredOrders, topRestSort]);
 
   const recentOrders = useMemo(
     () =>
@@ -602,6 +629,63 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Top Restaurants Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Top Restaurants</h3>
+                <p className="text-xs text-slate-500">Ranked by {topRestSort} for selected period</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={topRestSort}
+                  onChange={(e) => setTopRestSort(e.target.value as typeof topRestSort)}
+                  aria-label="Sort top restaurants"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="orders">Most Orders</option>
+                  <option value="revenue">Highest Revenue</option>
+                  <option value="rating">Highest Rating</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {topRestaurants.length === 0 ? (
+              <EmptyState title="No restaurant data" description="No restaurants available to rank." />
+            ) : (
+              <div className="space-y-2.5">
+                {topRestaurants.map(({ restaurant: r, orders: ordCount, revenue, rating }, idx) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-xs dark:border-slate-800"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-[#F97316]">
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">{r.name}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {ordCount} orders • {formatCurrency(revenue)} • ★ {rating.toFixed(1)}
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      status={r.isVerified ? (r.isOpen ? 'active' : 'inactive') : 'pending'}
+                      label={r.isVerified ? (r.isOpen ? 'Open' : 'Closed') : 'Pending'}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Recent Activity */}

@@ -758,6 +758,57 @@ export function DeliveryManagerDashboardView() {
               </div>
             )}
           </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Rider Cancellation Analytics</h2>
+            {deliveryPartners.length === 0 ? (
+              <EmptyState
+                title="No riders available"
+                description="Cancellation analytics will appear once riders are registered."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <th className="pb-2.5 font-semibold">Rider</th>
+                      <th className="pb-2.5 font-semibold">Assigned</th>
+                      <th className="pb-2.5 font-semibold">Cancelled</th>
+                      <th className="pb-2.5 font-semibold">Cancellation Rate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {deliveryPartners.map((p) => {
+                      const riderDeliveries = deliveries.filter((d) => d.deliveryPartnerId === p.id);
+                      const assigned = riderDeliveries.length;
+                      const cancelled = riderDeliveries.filter((d) => d.status === 'cancelled').length;
+                      const rate = assigned > 0 ? Math.round((cancelled / assigned) * 100) : 0;
+                      const isHigh = rate >= 20;
+                      return (
+                        <tr key={`cancel-${p.id}`}>
+                          <td className="py-2.5 font-heading font-bold text-slate-900 dark:text-white">
+                            {getPartnerName(p.id)}
+                          </td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{assigned}</td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{cancelled}</td>
+                          <td className="py-2.5">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                isHigh
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {rate}%
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

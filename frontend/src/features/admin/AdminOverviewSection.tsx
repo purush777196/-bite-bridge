@@ -357,6 +357,37 @@ export function AdminOverviewSection({
       .slice(0, 5);
   }, [deliveryPartners, users, filteredOrders, topPartnerSort]);
 
+  const pendingApprovals = useMemo(() => {
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const restItems = restaurants
+      .filter((r) => !r.isVerified)
+      .map((r) => ({
+        id: `rest-${r.id}`,
+        name: r.name,
+        type: 'Restaurant' as const,
+        createdAt: r.createdAt,
+        targetTab: 'restaurants',
+      }));
+    const partnerItems = deliveryPartners
+      .filter((p) => !p.isVerified)
+      .map((p) => ({
+        id: `partner-${p.id}`,
+        name: userMap.get(p.userId)?.name ?? p.id,
+        type: 'Delivery Partner' as const,
+        createdAt: p.createdAt,
+        targetTab: 'partners',
+      }));
+    const combined = [...restItems, ...partnerItems].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    return {
+      pendingRestaurants: restItems.length,
+      pendingPartners: partnerItems.length,
+      total: combined.length,
+      recent: combined.slice(0, 4),
+    };
+  }, [restaurants, deliveryPartners, users]);
+
   const recentOrders = useMemo(
     () =>
       [...filteredOrders]
@@ -776,6 +807,61 @@ export function AdminOverviewSection({
               </div>
             )}
           </div>
+          </div>
+
+          {/* Pending Approvals Summary Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Pending Approvals Summary</h3>
+                <p className="text-xs text-slate-500">
+                  {pendingApprovals.total} total pending ({pendingApprovals.pendingRestaurants} restaurants •{' '}
+                  {pendingApprovals.pendingPartners} riders)
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-[#F97316] hover:underline"
+                >
+                  Review Restaurants <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('partners')}
+                  className="inline-flex items-center gap-1 text-[#F97316] hover:underline"
+                >
+                  Review Riders <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {pendingApprovals.recent.length === 0 ? (
+              <EmptyState
+                title="No pending applications"
+                description="All restaurant and delivery partner applications have been reviewed."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {pendingApprovals.recent.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigateTab(item.targetTab)}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-left text-xs transition hover:border-orange-200 hover:bg-orange-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900 dark:text-white">{item.name}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {item.type} • Applied {formatDate(item.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status="pending" label="Pending" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Recent Activity */}

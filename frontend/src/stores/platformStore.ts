@@ -1,0 +1,1373 @@
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import type {
+  Address,
+  AuditLog,
+  Campaign,
+  CartItem,
+  Coupon,
+  Delivery,
+  DeliveryIssue,
+  DeliveryPartner,
+  DeliveryStatus,
+  DeliveryZone,
+  FAQItem,
+  FoodCategory,
+  FoodItem,
+  InventoryItem,
+  Invoice,
+  KitchenOrder,
+  KitchenOrderStatus,
+  KitchenStaffMember,
+  LoyaltyReward,
+  Notification,
+  Order,
+  OrderStatus,
+  PaymentMethod,
+  Payout,
+  PlatformSettings,
+  PromotionalBanner,
+  ReferralProgram,
+  Refund,
+  RefundStatus,
+  Restaurant,
+  Review,
+  SelectedCustomization,
+  Settlement,
+  SupportTicket,
+  TicketPriority,
+  TicketStatus,
+  Transaction,
+  User,
+  UserRole,
+} from '@/types';
+import {
+  DEMO_USERS,
+  MOCK_ADDRESSES,
+  MOCK_AUDIT_LOGS,
+  MOCK_BANNERS,
+  MOCK_CAMPAIGNS,
+  MOCK_CATEGORIES,
+  MOCK_COUPONS,
+  MOCK_DELIVERIES,
+  MOCK_DELIVERY_PARTNERS,
+  MOCK_DELIVERY_ZONES,
+  MOCK_FAQS,
+  MOCK_FOOD_ITEMS,
+  MOCK_INVENTORY,
+  MOCK_INVOICES,
+  MOCK_KITCHEN_ORDERS,
+  MOCK_KITCHEN_STAFF,
+  MOCK_LOYALTY_REWARDS,
+  MOCK_NOTIFICATIONS,
+  MOCK_ORDERS,
+  MOCK_PAYOUTS,
+  MOCK_PLATFORM_SETTINGS,
+  MOCK_REFERRALS,
+  MOCK_REFUNDS,
+  MOCK_RESTAURANTS,
+  MOCK_REVIEWS,
+  MOCK_SETTLEMENTS,
+  MOCK_SUPPORT_TICKETS,
+  MOCK_TRANSACTIONS,
+} from '@/mocks';
+import { STORAGE_KEYS } from '@/constants';
+import { generateId, generateOrderNumber, generateTicketNumber } from '@/utils';
+
+export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  pending: ['confirmed', 'cancelled'],
+  confirmed: ['preparing', 'cancelled'],
+  preparing: ['ready', 'cancelled'],
+  ready: ['picked_up', 'cancelled'],
+  picked_up: ['out_for_delivery'],
+  out_for_delivery: ['delivered'],
+  delivered: ['refunded'],
+  cancelled: ['refunded'],
+  refunded: [],
+};
+
+export interface ActionResult<T = undefined> {
+  ok: boolean;
+  message: string;
+  data?: T;
+}
+
+interface PlatformState {
+  users: User[];
+  addresses: Address[];
+  restaurants: Restaurant[];
+  categories: FoodCategory[];
+  foodItems: FoodItem[];
+  orders: Order[];
+  kitchenOrders: KitchenOrder[];
+  deliveries: Delivery[];
+  deliveryPartners: DeliveryPartner[];
+  deliveryZones: DeliveryZone[];
+  inventory: InventoryItem[];
+  kitchenStaff: KitchenStaffMember[];
+  coupons: Coupon[];
+  campaigns: Campaign[];
+  banners: PromotionalBanner[];
+  referrals: ReferralProgram[];
+  loyaltyRewards: LoyaltyReward[];
+  loyaltyPoints: number;
+  reviews: Review[];
+  supportTickets: SupportTicket[];
+  faqs: FAQItem[];
+  notifications: Notification[];
+  transactions: Transaction[];
+  settlements: Settlement[];
+  payouts: Payout[];
+  refunds: Refund[];
+  invoices: Invoice[];
+  auditLogs: AuditLog[];
+  settings: PlatformSettings;
+  favoriteRestaurantIds: string[];
+  favoriteFoodIds: string[];
+  cart: CartItem[];
+  appliedCouponCode: string | null;
+
+  // Cart & Customer Checkout
+  addToCart: (foodItem: FoodItem, quantity?: number, customizations?: SelectedCustomization[], specialInstructions?: string) => ActionResult;
+  updateCartQuantity: (cartItemId: string, quantity: number) => void;
+  removeFromCart: (cartItemId: string) => void;
+  clearCart: () => void;
+  applyCoupon: (code: string | null) => ActionResult<{ discount: number }>;
+  placeOrder: (params: {
+    customerId: string;
+    address: Address;
+    paymentMethod: PaymentMethod;
+    specialInstructions?: string;
+  }) => ActionResult<Order>;
+  reorderFromOrder: (orderId: string) => ActionResult;
+  toggleFavoriteRestaurant: (restaurantId: string) => void;
+  toggleFavoriteFood: (foodItemId: string) => void;
+  addAddress: (address: Omit<Address, 'id'>) => Address;
+  deleteAddress: (addressId: string) => void;
+  setDefaultAddress: (userId: string, addressId: string) => void;
+  redeemLoyaltyReward: (rewardId: string) => ActionResult;
+  submitReview: (params: {
+    userId: string;
+    userName: string;
+    restaurantId: string;
+    orderId: string;
+    rating: number;
+    comment: string;
+  }) => void;
+
+  // Restaurant & Kitchen Workflow
+  restaurantAcceptOrder: (orderId: string, actorId: string) => ActionResult;
+  restaurantRejectOrder: (orderId: string, actorId: string, reason?: string) => ActionResult;
+  kitchenUpdateOrderStatus: (kitchenOrderId: string, nextStatus: KitchenOrderStatus, actorId: string) => ActionResult;
+  addFoodItem: (item: Omit<FoodItem, 'id' | 'rating' | 'reviewCount' | 'orderCount' | 'createdAt' | 'updatedAt'>) => FoodItem;
+  updateFoodItem: (id: string, patch: Partial<FoodItem>) => void;
+  deleteFoodItem: (id: string) => void;
+  toggleFoodAvailability: (id: string) => void;
+  addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
+  deleteCategory: (id: string) => void;
+  updateInventoryQuantity: (id: string, delta: number) => void;
+  addInventoryItem: (item: Omit<InventoryItem, 'id' | 'lastRestocked' | 'status'>) => void;
+  addKitchenStaff: (staff: Omit<KitchenStaffMember, 'id' | 'ordersPrepared' | 'avgPrepTime'>) => void;
+  updateKitchenStaffStatus: (id: string, status: KitchenStaffMember['status']) => void;
+  updateRestaurantProfile: (restaurantId: string, patch: Partial<Restaurant>) => void;
+  replyToReview: (reviewId: string, userId: string, userName: string, comment: string) => void;
+
+  // Delivery Partner & Delivery Manager Workflow
+  togglePartnerOnline: (partnerId: string) => void;
+  assignDeliveryPartner: (deliveryId: string, partnerId: string, actorId: string) => ActionResult;
+  deliveryPartnerAccept: (deliveryId: string, partnerId: string) => ActionResult;
+  deliveryPartnerReject: (deliveryId: string, partnerId: string) => ActionResult;
+  deliveryPartnerUpdateStatus: (deliveryId: string, status: DeliveryStatus, actorId: string, otpInput?: string) => ActionResult;
+  reportDeliveryIssue: (deliveryId: string, issue: Omit<DeliveryIssue, 'id' | 'reportedAt' | 'resolved'>) => void;
+  resolveDeliveryIssue: (deliveryId: string) => void;
+  addDeliveryZone: (zone: Omit<DeliveryZone, 'id'>) => void;
+  updateDeliveryZone: (id: string, patch: Partial<DeliveryZone>) => void;
+
+  // Admin, Finance, Support & Marketing
+  toggleUserActive: (userId: string, actorId: string) => void;
+  verifyRestaurant: (restaurantId: string, verified: boolean, actorId: string) => void;
+  updateRestaurantCommission: (restaurantId: string, commissionRate: number, actorId: string) => void;
+  verifyDeliveryPartner: (partnerId: string, verified: boolean, actorId: string) => void;
+  updatePlatformSettings: (patch: Partial<PlatformSettings>, actorId: string) => void;
+  processSettlement: (settlementId: string, actorId: string) => void;
+  processPayout: (payoutId: string, actorId: string) => void;
+  updateRefundStatus: (refundId: string, status: RefundStatus, actorId: string, rejectionReason?: string) => void;
+  addTicket: (ticket: { customerId: string; customerName: string; customerEmail: string; type: SupportTicket['type']; priority: TicketPriority; subject: string; description: string; relatedOrderId?: string }) => SupportTicket;
+  updateTicketStatus: (ticketId: string, status: TicketStatus, resolution?: string) => void;
+  assignTicket: (ticketId: string, staffName: string) => void;
+  addTicketMessage: (ticketId: string, message: { userId: string; userName: string; userRole: UserRole; message: string; isInternal?: boolean }) => void;
+  addFAQ: (faq: Omit<FAQItem, 'id' | 'updatedAt'>) => void;
+  toggleFAQPublished: (id: string) => void;
+  addCampaign: (campaign: Omit<Campaign, 'id' | 'metrics' | 'createdAt' | 'updatedAt' | 'spent'>) => void;
+  updateCampaignStatus: (id: string, status: Campaign['status']) => void;
+  addCoupon: (coupon: Omit<Coupon, 'id' | 'usedCount' | 'createdAt'>) => void;
+  toggleCouponActive: (id: string) => void;
+  addBanner: (banner: Omit<PromotionalBanner, 'id'>) => void;
+  toggleBannerActive: (id: string) => void;
+  broadcastPromoNotification: (title: string, message: string) => void;
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: (userId: string) => void;
+  resetDemoState: () => void;
+}
+
+const initialData = () => ({
+  users: DEMO_USERS,
+  addresses: MOCK_ADDRESSES,
+  restaurants: MOCK_RESTAURANTS,
+  categories: MOCK_CATEGORIES,
+  foodItems: MOCK_FOOD_ITEMS,
+  orders: MOCK_ORDERS,
+  kitchenOrders: MOCK_KITCHEN_ORDERS,
+  deliveries: MOCK_DELIVERIES,
+  deliveryPartners: MOCK_DELIVERY_PARTNERS,
+  deliveryZones: MOCK_DELIVERY_ZONES,
+  inventory: MOCK_INVENTORY,
+  kitchenStaff: MOCK_KITCHEN_STAFF,
+  coupons: MOCK_COUPONS,
+  campaigns: MOCK_CAMPAIGNS,
+  banners: MOCK_BANNERS,
+  referrals: MOCK_REFERRALS,
+  loyaltyRewards: MOCK_LOYALTY_REWARDS,
+  loyaltyPoints: 620,
+  reviews: MOCK_REVIEWS,
+  supportTickets: MOCK_SUPPORT_TICKETS,
+  faqs: MOCK_FAQS,
+  notifications: MOCK_NOTIFICATIONS,
+  transactions: MOCK_TRANSACTIONS,
+  settlements: MOCK_SETTLEMENTS,
+  payouts: MOCK_PAYOUTS,
+  refunds: MOCK_REFUNDS,
+  invoices: MOCK_INVOICES,
+  auditLogs: MOCK_AUDIT_LOGS,
+  settings: MOCK_PLATFORM_SETTINGS,
+  favoriteRestaurantIds: ['rest-1', 'rest-3'],
+  favoriteFoodIds: ['food-1', 'food-5', 'food-7'],
+  cart: [] as CartItem[],
+  appliedCouponCode: null as string | null,
+});
+
+function createAudit(actorId: string, users: User[], action: string, targetType: string, targetId: string, details: string): AuditLog {
+  const actor = users.find((u) => u.id === actorId);
+  return {
+    id: generateId('aud-'),
+    actorId,
+    actorName: actor?.name ?? 'System Operator',
+    actorRole: actor?.role ?? 'admin',
+    action,
+    targetType,
+    targetId,
+    details,
+    timestamp: new Date().toISOString(),
+    ipAddress: '103.21.45.10',
+  };
+}
+
+export const usePlatformStore = create<PlatformState>()(
+  persist(
+    (set, get) => ({
+      ...initialData(),
+
+      addToCart: (foodItem, quantity = 1, customizations = [], specialInstructions) => {
+        const currentCart = get().cart;
+        if (currentCart.length > 0 && currentCart[0].foodItem.restaurantId !== foodItem.restaurantId) {
+          // Replace cart when switching restaurants for clear single-kitchen checkout
+          const newItem: CartItem = {
+            id: generateId('cart-'),
+            foodItem,
+            quantity,
+            customizations,
+            specialInstructions,
+          };
+          set({ cart: [newItem], appliedCouponCode: null });
+          return {
+            ok: true,
+            message: `Cart switched to ${foodItem.name} from new restaurant.`,
+          };
+        }
+
+        const existingIndex = currentCart.findIndex(
+          (c) =>
+            c.foodItem.id === foodItem.id &&
+            JSON.stringify(c.customizations) === JSON.stringify(customizations)
+        );
+        if (existingIndex >= 0) {
+          const updated = [...currentCart];
+          updated[existingIndex] = {
+            ...updated[existingIndex],
+            quantity: updated[existingIndex].quantity + quantity,
+            specialInstructions: specialInstructions ?? updated[existingIndex].specialInstructions,
+          };
+          set({ cart: updated });
+        } else {
+          set({
+            cart: [
+              ...currentCart,
+              { id: generateId('cart-'), foodItem, quantity, customizations, specialInstructions },
+            ],
+          });
+        }
+        return { ok: true, message: `${foodItem.name} added to cart.` };
+      },
+
+      updateCartQuantity: (cartItemId, quantity) => {
+        if (quantity <= 0) {
+          set({ cart: get().cart.filter((c) => c.id !== cartItemId) });
+          return;
+        }
+        set({
+          cart: get().cart.map((c) => (c.id === cartItemId ? { ...c, quantity } : c)),
+        });
+      },
+
+      removeFromCart: (cartItemId) => {
+        set({ cart: get().cart.filter((c) => c.id !== cartItemId) });
+      },
+
+      clearCart: () => set({ cart: [], appliedCouponCode: null }),
+
+      applyCoupon: (code) => {
+        if (!code) {
+          set({ appliedCouponCode: null });
+          return { ok: true, message: 'Coupon removed.', data: { discount: 0 } };
+        }
+        const normalized = code.trim().toUpperCase();
+        const coupon = get().coupons.find((c) => c.code.toUpperCase() === normalized && c.isActive);
+        if (!coupon) {
+          return { ok: false, message: 'Invalid or expired coupon code.' };
+        }
+        const subtotal = get().cart.reduce((sum, item) => sum + item.foodItem.price * item.quantity, 0);
+        if (subtotal < coupon.minimumOrder) {
+          return {
+            ok: false,
+            message: `Minimum order of ₹${coupon.minimumOrder} required for ${coupon.code}.`,
+          };
+        }
+        let discount = 0;
+        if (coupon.type === 'fixed') discount = coupon.value;
+        else if (coupon.type === 'percentage') {
+          discount = Math.round((subtotal * coupon.value) / 100);
+          if (coupon.maximumDiscount) discount = Math.min(discount, coupon.maximumDiscount);
+        } else if (coupon.type === 'free_delivery') {
+          discount = 35;
+        }
+        set({ appliedCouponCode: coupon.code });
+        return { ok: true, message: `Coupon ${coupon.code} applied! Saved ₹${discount}.`, data: { discount } };
+      },
+
+      placeOrder: ({ customerId, address, paymentMethod, specialInstructions }) => {
+        const { cart, restaurants, coupons, appliedCouponCode, settings } = get();
+        if (cart.length === 0) {
+          return { ok: false, message: 'Your cart is empty.' };
+        }
+        const restaurantId = cart[0].foodItem.restaurantId;
+        const restaurant = restaurants.find((r) => r.id === restaurantId);
+        const subtotal = cart.reduce((sum, item) => {
+          const addonTotal = (item.foodItem.customizations ?? []).reduce((aSum, cust) => {
+            const sel = item.customizations.find((s) => s.customizationId === cust.id);
+            if (!sel) return aSum;
+            return (
+              aSum +
+              cust.options
+                .filter((o) => sel.optionIds.includes(o.id))
+                .reduce((oSum, o) => oSum + o.price, 0)
+            );
+          }, 0);
+          return sum + (item.foodItem.price + addonTotal) * item.quantity;
+        }, 0);
+
+        const coupon = appliedCouponCode
+          ? coupons.find((c) => c.code === appliedCouponCode && c.isActive)
+          : undefined;
+        let discount = 0;
+        let deliveryFee = subtotal >= settings.freeDeliveryThreshold ? 0 : (restaurant?.deliveryFee ?? settings.baseDeliveryFee);
+        if (coupon && subtotal >= coupon.minimumOrder) {
+          if (coupon.type === 'fixed') discount = coupon.value;
+          else if (coupon.type === 'percentage') {
+            discount = Math.round((subtotal * coupon.value) / 100);
+            if (coupon.maximumDiscount) discount = Math.min(discount, coupon.maximumDiscount);
+          } else if (coupon.type === 'free_delivery') {
+            deliveryFee = 0;
+          }
+        }
+        const tax = Math.round(subtotal * (settings.gstRate / 100));
+        const total = Math.max(0, subtotal + deliveryFee + tax - discount);
+        const now = new Date().toISOString();
+        const otp = String(Math.floor(1000 + Math.random() * 9000));
+        const orderId = generateId('ord-');
+        const orderNumber = generateOrderNumber();
+
+        const newOrder: Order = {
+          id: orderId,
+          orderNumber,
+          customerId,
+          restaurantId,
+          items: cart.map((c) => ({
+            id: generateId('oi-'),
+            foodItemId: c.foodItem.id,
+            foodItem: c.foodItem,
+            quantity: c.quantity,
+            customizations: c.customizations,
+            price: c.foodItem.price,
+            specialInstructions: c.specialInstructions,
+          })),
+          status: 'pending',
+          statusHistory: [
+            { status: 'pending', timestamp: now, updatedBy: customerId, note: `Placed via ${paymentMethod.toUpperCase()}` },
+          ],
+          subtotal,
+          deliveryFee,
+          tax,
+          discount,
+          total,
+          paymentStatus: paymentMethod === 'cod' ? 'pending' : 'paid',
+          paymentMethod,
+          paymentId: `pay_${paymentMethod.toUpperCase()}_${Date.now().toString().slice(-6)}`,
+          address,
+          couponId: coupon?.id,
+          couponDiscount: discount,
+          specialInstructions,
+          estimatedDeliveryTime: new Date(Date.now() + 32 * 60000).toISOString(),
+          otp,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const commissionRate = restaurant?.commissionRate ?? settings.defaultCommissionRate;
+        const commissionAmount = Math.round((subtotal * commissionRate) / 100);
+
+        const newTransaction: Transaction = {
+          id: generateId('txn-'),
+          orderId,
+          orderNumber,
+          type: 'order_payment',
+          status: paymentMethod === 'cod' ? 'pending' : 'completed',
+          amount: total,
+          currency: 'INR',
+          paymentMethod,
+          paymentId: newOrder.paymentId,
+          customerId,
+          restaurantId,
+          commissionAmount,
+          settlementAmount: subtotal - commissionAmount,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const newNotif: Notification = {
+          id: generateId('notif-'),
+          userId: restaurant?.ownerId ?? 'user-restaurant-1',
+          type: 'order_placed',
+          title: `New Order ${orderNumber}`,
+          message: `Order worth ₹${total} received for ${restaurant?.name ?? 'Restaurant'}.`,
+          isRead: false,
+          actionUrl: '/restaurant',
+          createdAt: now,
+        };
+
+        const customerNotif: Notification = {
+          id: generateId('notif-'),
+          userId: customerId,
+          type: 'order_placed',
+          title: `Order ${orderNumber} Placed!`,
+          message: `Your delivery OTP is ${otp}. Waiting for restaurant confirmation.`,
+          isRead: false,
+          actionUrl: '/customer',
+          createdAt: now,
+        };
+
+        set((state) => ({
+          orders: [newOrder, ...state.orders],
+          transactions: [newTransaction, ...state.transactions],
+          notifications: [newNotif, customerNotif, ...state.notifications],
+          cart: [],
+          appliedCouponCode: null,
+          loyaltyPoints: state.loyaltyPoints + Math.round(total / 20),
+          coupons: coupon
+            ? state.coupons.map((cp) => (cp.id === coupon.id ? { ...cp, usedCount: cp.usedCount + 1 } : cp))
+            : state.coupons,
+        }));
+
+        return { ok: true, message: `Order ${orderNumber} placed successfully!`, data: newOrder };
+      },
+
+      reorderFromOrder: (orderId) => {
+        const order = get().orders.find((o) => o.id === orderId);
+        if (!order) return { ok: false, message: 'Original order not found.' };
+        const cartItems: CartItem[] = order.items.map((item) => ({
+          id: generateId('cart-'),
+          foodItem: item.foodItem,
+          quantity: item.quantity,
+          customizations: item.customizations,
+          specialInstructions: item.specialInstructions,
+        }));
+        set({ cart: cartItems, appliedCouponCode: null });
+        return { ok: true, message: `Loaded ${cartItems.length} item(s) from ${order.orderNumber} into cart.` };
+      },
+
+      toggleFavoriteRestaurant: (restaurantId) => {
+        const exists = get().favoriteRestaurantIds.includes(restaurantId);
+        set({
+          favoriteRestaurantIds: exists
+            ? get().favoriteRestaurantIds.filter((id) => id !== restaurantId)
+            : [...get().favoriteRestaurantIds, restaurantId],
+        });
+      },
+
+      toggleFavoriteFood: (foodItemId) => {
+        const exists = get().favoriteFoodIds.includes(foodItemId);
+        set({
+          favoriteFoodIds: exists
+            ? get().favoriteFoodIds.filter((id) => id !== foodItemId)
+            : [...get().favoriteFoodIds, foodItemId],
+        });
+      },
+
+      addAddress: (address) => {
+        const newAddr: Address = { ...address, id: generateId('addr-') };
+        set((state) => ({
+          addresses: address.isDefault
+            ? [...state.addresses.map((a) => (a.userId === address.userId ? { ...a, isDefault: false } : a)), newAddr]
+            : [...state.addresses, newAddr],
+        }));
+        return newAddr;
+      },
+
+      deleteAddress: (addressId) => {
+        set({ addresses: get().addresses.filter((a) => a.id !== addressId) });
+      },
+
+      setDefaultAddress: (userId, addressId) => {
+        set({
+          addresses: get().addresses.map((a) =>
+            a.userId === userId ? { ...a, isDefault: a.id === addressId } : a
+          ),
+        });
+      },
+
+      redeemLoyaltyReward: (rewardId) => {
+        const reward = get().loyaltyRewards.find((r) => r.id === rewardId);
+        if (!reward) return { ok: false, message: 'Reward not found.' };
+        if (get().loyaltyPoints < reward.pointsRequired) {
+          return { ok: false, message: `Need ${reward.pointsRequired - get().loyaltyPoints} more points.` };
+        }
+        set((state) => ({
+          loyaltyPoints: state.loyaltyPoints - reward.pointsRequired,
+          loyaltyRewards: state.loyaltyRewards.map((r) => (r.id === rewardId ? { ...r, isRedeemed: true } : r)),
+        }));
+        return { ok: true, message: `Redeemed ${reward.title}!` };
+      },
+
+      submitReview: ({ userId, userName, restaurantId, orderId, rating, comment }) => {
+        const now = new Date().toISOString();
+        const newReview: Review = {
+          id: generateId('rev-'),
+          userId,
+          userName,
+          restaurantId,
+          orderId,
+          rating,
+          comment,
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({
+          reviews: [newReview, ...state.reviews],
+          orders: state.orders.map((o) => (o.id === orderId ? { ...o, rating, review: comment } : o)),
+        }));
+      },
+
+      restaurantAcceptOrder: (orderId, actorId) => {
+        const order = get().orders.find((o) => o.id === orderId);
+        if (!order) return { ok: false, message: 'Order not found.' };
+        if (!VALID_ORDER_TRANSITIONS[order.status].includes('confirmed')) {
+          return { ok: false, message: `Cannot accept an order in "${order.status}" state.` };
+        }
+        const now = new Date().toISOString();
+        const existingKO = get().kitchenOrders.find((ko) => ko.orderId === orderId);
+        const newKO: KitchenOrder | null = existingKO
+          ? null
+          : {
+              id: generateId('ko-'),
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              items: order.items.map((item) => ({
+                id: generateId('koi-'),
+                foodItemId: item.foodItemId,
+                name: item.foodItem.name,
+                quantity: item.quantity,
+                customizations: item.customizations,
+                specialInstructions: item.specialInstructions,
+                status: 'pending',
+              })),
+              status: 'pending',
+              priority: order.items.reduce((s, i) => s + i.quantity, 0) >= 3 ? 'high' : 'normal',
+              specialInstructions: order.specialInstructions,
+              estimatedReadyTime: new Date(Date.now() + 20 * 60000).toISOString(),
+            };
+
+        set((state) => ({
+          orders: state.orders.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  status: 'confirmed',
+                  updatedAt: now,
+                  statusHistory: [
+                    ...o.statusHistory,
+                    { status: 'confirmed', timestamp: now, updatedBy: actorId, note: 'Accepted by Restaurant' },
+                  ],
+                }
+              : o
+          ),
+          kitchenOrders: newKO ? [newKO, ...state.kitchenOrders] : state.kitchenOrders,
+          notifications: [
+            {
+              id: generateId('notif-'),
+              userId: order.customerId,
+              type: 'order_confirmed',
+              title: `Order ${order.orderNumber} Confirmed`,
+              message: 'Your order has been sent to the kitchen for preparation.',
+              isRead: false,
+              actionUrl: '/customer',
+              createdAt: now,
+            },
+            ...state.notifications,
+          ],
+        }));
+
+        return { ok: true, message: `Order ${order.orderNumber} accepted and sent to Kitchen Board.` };
+      },
+
+      restaurantRejectOrder: (orderId, actorId, reason = 'Kitchen at capacity') => {
+        const order = get().orders.find((o) => o.id === orderId);
+        if (!order) return { ok: false, message: 'Order not found.' };
+        if (!VALID_ORDER_TRANSITIONS[order.status].includes('cancelled')) {
+          return { ok: false, message: `Cannot cancel order in "${order.status}" state.` };
+        }
+        const now = new Date().toISOString();
+        set((state) => ({
+          orders: state.orders.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  status: 'cancelled',
+                  paymentStatus: o.paymentStatus === 'paid' ? 'refunded' : o.paymentStatus,
+                  updatedAt: now,
+                  statusHistory: [
+                    ...o.statusHistory,
+                    { status: 'cancelled', timestamp: now, updatedBy: actorId, note: reason },
+                  ],
+                }
+              : o
+          ),
+        }));
+        return { ok: true, message: `Order ${order.orderNumber} rejected.` };
+      },
+
+      kitchenUpdateOrderStatus: (kitchenOrderId, nextStatus, actorId) => {
+        const ko = get().kitchenOrders.find((k) => k.id === kitchenOrderId);
+        if (!ko) return { ok: false, message: 'Kitchen ticket not found.' };
+        const order = get().orders.find((o) => o.id === ko.orderId);
+        if (!order) return { ok: false, message: 'Linked order not found.' };
+
+        const now = new Date().toISOString();
+        let targetOrderStatus: OrderStatus = order.status;
+        if (nextStatus === 'preparing') targetOrderStatus = 'preparing';
+        if (nextStatus === 'ready') targetOrderStatus = 'ready';
+
+        if (targetOrderStatus !== order.status && !VALID_ORDER_TRANSITIONS[order.status].includes(targetOrderStatus)) {
+          // If order was still pending, auto-confirm before preparing
+          if (order.status === 'pending' && nextStatus === 'preparing') {
+            targetOrderStatus = 'preparing';
+          } else {
+            return { ok: false, message: `Invalid status transition from ${order.status} to ${targetOrderStatus}.` };
+          }
+        }
+
+        const restaurant = get().restaurants.find((r) => r.id === order.restaurantId);
+        let newDelivery: Delivery | null = null;
+        if (nextStatus === 'ready' && !get().deliveries.some((d) => d.orderId === order.id)) {
+          newDelivery = {
+            id: generateId('del-'),
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            status: 'assigned',
+            restaurantAddress: restaurant?.address ?? MOCK_RESTAURANTS[0].address,
+            customerAddress: order.address,
+            restaurantCoordinates: restaurant?.address.coordinates,
+            customerCoordinates: order.address.coordinates,
+            distance: 3.1,
+            estimatedDuration: 15,
+            otp: order.otp ?? '4512',
+            earnings: 60,
+            createdAt: now,
+            updatedAt: now,
+          };
+        }
+
+        set((state) => ({
+          kitchenOrders: state.kitchenOrders.map((k) =>
+            k.id === kitchenOrderId
+              ? {
+                  ...k,
+                  status: nextStatus,
+                  startedAt: nextStatus === 'preparing' && !k.startedAt ? now : k.startedAt,
+                  completedAt: nextStatus === 'ready' || nextStatus === 'completed' ? now : k.completedAt,
+                  items: k.items.map((it) => ({
+                    ...it,
+                    status: nextStatus === 'preparing' ? 'preparing' : nextStatus === 'ready' || nextStatus === 'completed' ? 'ready' : it.status,
+                  })),
+                }
+              : k
+          ),
+          orders:
+            targetOrderStatus !== order.status
+              ? state.orders.map((o) =>
+                  o.id === order.id
+                    ? {
+                        ...o,
+                        status: targetOrderStatus,
+                        updatedAt: now,
+                        statusHistory: [
+                          ...o.statusHistory,
+                          {
+                            status: targetOrderStatus,
+                            timestamp: now,
+                            updatedBy: actorId,
+                            note: nextStatus === 'preparing' ? 'Kitchen started preparing' : 'Ready for rider pickup',
+                          },
+                        ],
+                      }
+                    : o
+                )
+              : state.orders,
+          deliveries: newDelivery ? [newDelivery, ...state.deliveries] : state.deliveries,
+        }));
+
+        return { ok: true, message: `Ticket ${ko.orderNumber} moved to ${nextStatus}.` };
+      },
+
+      addFoodItem: (item) => {
+        const now = new Date().toISOString();
+        const newItem: FoodItem = {
+          ...item,
+          id: generateId('food-'),
+          rating: 4.6,
+          reviewCount: 0,
+          orderCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({ foodItems: [newItem, ...state.foodItems] }));
+        return newItem;
+      },
+
+      updateFoodItem: (id, patch) => {
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id ? { ...f, ...patch, updatedAt: new Date().toISOString() } : f
+          ),
+        }));
+      },
+
+      deleteFoodItem: (id) => {
+        set((state) => ({ foodItems: state.foodItems.filter((f) => f.id !== id) }));
+      },
+
+      toggleFoodAvailability: (id) => {
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id ? { ...f, isAvailable: !f.isAvailable, updatedAt: new Date().toISOString() } : f
+          ),
+        }));
+      },
+
+      addCategory: (cat) => {
+        set((state) => ({ categories: [...state.categories, { ...cat, id: generateId('cat-') }] }));
+      },
+
+      deleteCategory: (id) => {
+        set((state) => ({ categories: state.categories.filter((c) => c.id !== id) }));
+      },
+
+      updateInventoryQuantity: (id, delta) => {
+        set((state) => ({
+          inventory: state.inventory.map((inv) => {
+            if (inv.id !== id) return inv;
+            const qty = Math.max(0, inv.quantity + delta);
+            const status: InventoryItem['status'] =
+              qty === 0 ? 'out_of_stock' : qty <= inv.minThreshold ? 'low_stock' : 'in_stock';
+            return {
+              ...inv,
+              quantity: qty,
+              status,
+              lastRestocked: delta > 0 ? new Date().toISOString().slice(0, 10) : inv.lastRestocked,
+            };
+          }),
+        }));
+      },
+
+      addInventoryItem: (item) => {
+        const status: InventoryItem['status'] =
+          item.quantity === 0 ? 'out_of_stock' : item.quantity <= item.minThreshold ? 'low_stock' : 'in_stock';
+        set((state) => ({
+          inventory: [
+            { ...item, id: generateId('inv-'), status, lastRestocked: new Date().toISOString().slice(0, 10) },
+            ...state.inventory,
+          ],
+        }));
+      },
+
+      addKitchenStaff: (staff) => {
+        set((state) => ({
+          kitchenStaff: [
+            ...state.kitchenStaff,
+            { ...staff, id: generateId('ks-'), ordersPrepared: 0, avgPrepTime: 16 },
+          ],
+        }));
+      },
+
+      updateKitchenStaffStatus: (id, status) => {
+        set((state) => ({
+          kitchenStaff: state.kitchenStaff.map((s) => (s.id === id ? { ...s, status } : s)),
+        }));
+      },
+
+      updateRestaurantProfile: (restaurantId, patch) => {
+        set((state) => ({
+          restaurants: state.restaurants.map((r) =>
+            r.id === restaurantId ? { ...r, ...patch, updatedAt: new Date().toISOString() } : r
+          ),
+        }));
+      },
+
+      replyToReview: (reviewId, userId, userName, comment) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          reviews: state.reviews.map((rev) =>
+            rev.id === reviewId
+              ? { ...rev, reply: { id: generateId('rep-'), userId, userName, comment, createdAt: now }, updatedAt: now }
+              : rev
+          ),
+        }));
+      },
+
+      togglePartnerOnline: (partnerId) => {
+        set((state) => ({
+          deliveryPartners: state.deliveryPartners.map((p) =>
+            p.id === partnerId ? { ...p, isOnline: !p.isOnline } : p
+          ),
+        }));
+      },
+
+      assignDeliveryPartner: (deliveryId, partnerId, actorId) => {
+        const delivery = get().deliveries.find((d) => d.id === deliveryId);
+        const partner = get().deliveryPartners.find((p) => p.id === partnerId);
+        if (!delivery || !partner) return { ok: false, message: 'Delivery or partner not found.' };
+        const partnerUser = get().users.find((u) => u.id === partner.userId);
+        const now = new Date().toISOString();
+
+        set((state) => ({
+          deliveries: state.deliveries.map((d) =>
+            d.id === deliveryId ? { ...d, deliveryPartnerId: partnerId, status: 'assigned', updatedAt: now } : d
+          ),
+          orders: state.orders.map((o) =>
+            o.id === delivery.orderId ? { ...o, deliveryPartnerId: partnerId, updatedAt: now } : o
+          ),
+          auditLogs: [
+            createAudit(
+              actorId,
+              state.users,
+              'ASSIGNED_DELIVERY_PARTNER',
+              'Delivery',
+              deliveryId,
+              `Assigned ${partnerUser?.name ?? partnerId} to ${delivery.orderNumber}`
+            ),
+            ...state.auditLogs,
+          ],
+          notifications: [
+            {
+              id: generateId('notif-'),
+              userId: partner.userId,
+              type: 'delivery_assigned',
+              title: `New Delivery ${delivery.orderNumber}`,
+              message: `Pickup from ${delivery.restaurantAddress.street}. Est. earnings ₹${delivery.earnings}.`,
+              isRead: false,
+              actionUrl: '/delivery-partner',
+              createdAt: now,
+            },
+            ...state.notifications,
+          ],
+        }));
+
+        return { ok: true, message: `Assigned ${partnerUser?.name ?? 'partner'} to ${delivery.orderNumber}.` };
+      },
+
+      deliveryPartnerAccept: (deliveryId, partnerId) => {
+        const delivery = get().deliveries.find((d) => d.id === deliveryId);
+        if (!delivery) return { ok: false, message: 'Delivery request not found.' };
+        const now = new Date().toISOString();
+        set((state) => ({
+          deliveries: state.deliveries.map((d) =>
+            d.id === deliveryId ? { ...d, deliveryPartnerId: partnerId, status: 'accepted', updatedAt: now } : d
+          ),
+          orders: state.orders.map((o) =>
+            o.id === delivery.orderId ? { ...o, deliveryPartnerId: partnerId, updatedAt: now } : o
+          ),
+        }));
+        return { ok: true, message: `Delivery ${delivery.orderNumber} accepted!` };
+      },
+
+      deliveryPartnerReject: (deliveryId) => {
+        const delivery = get().deliveries.find((d) => d.id === deliveryId);
+        if (!delivery) return { ok: false, message: 'Delivery not found.' };
+        set((state) => ({
+          deliveries: state.deliveries.map((d) =>
+            d.id === deliveryId ? { ...d, deliveryPartnerId: undefined, status: 'assigned', updatedAt: new Date().toISOString() } : d
+          ),
+        }));
+        return { ok: true, message: `Delivery ${delivery.orderNumber} returned to dispatch queue.` };
+      },
+
+      deliveryPartnerUpdateStatus: (deliveryId, nextStatus, actorId, otpInput) => {
+        const delivery = get().deliveries.find((d) => d.id === deliveryId);
+        if (!delivery) return { ok: false, message: 'Delivery not found.' };
+        const order = get().orders.find((o) => o.id === delivery.orderId);
+        if (!order) return { ok: false, message: 'Linked order not found.' };
+
+        if (nextStatus === 'delivered') {
+          const expectedOtp = delivery.otp ?? order.otp ?? '4829';
+          if (otpInput?.trim() !== expectedOtp) {
+            return { ok: false, message: `Invalid OTP. Ask customer for 4-digit OTP (hint: ${expectedOtp}).` };
+          }
+        }
+
+        const now = new Date().toISOString();
+        let nextOrderStatus: OrderStatus = order.status;
+        if (nextStatus === 'picked_up') nextOrderStatus = 'picked_up';
+        if (nextStatus === 'out_for_delivery') nextOrderStatus = 'out_for_delivery';
+        if (nextStatus === 'delivered') nextOrderStatus = 'delivered';
+
+        if (nextOrderStatus !== order.status && !VALID_ORDER_TRANSITIONS[order.status].includes(nextOrderStatus)) {
+          return { ok: false, message: `Cannot transition order from ${order.status} to ${nextOrderStatus}.` };
+        }
+
+        set((state) => ({
+          deliveries: state.deliveries.map((d) =>
+            d.id === deliveryId
+              ? {
+                  ...d,
+                  status: nextStatus,
+                  pickedUpAt: nextStatus === 'picked_up' ? now : d.pickedUpAt,
+                  deliveredAt: nextStatus === 'delivered' ? now : d.deliveredAt,
+                  actualDuration: nextStatus === 'delivered' ? d.estimatedDuration ?? 16 : d.actualDuration,
+                  updatedAt: now,
+                }
+              : d
+          ),
+          orders:
+            nextOrderStatus !== order.status
+              ? state.orders.map((o) =>
+                  o.id === order.id
+                    ? {
+                        ...o,
+                        status: nextOrderStatus,
+                        paymentStatus: nextStatus === 'delivered' ? 'paid' : o.paymentStatus,
+                        actualDeliveryTime: nextStatus === 'delivered' ? now : o.actualDeliveryTime,
+                        updatedAt: now,
+                        statusHistory: [
+                          ...o.statusHistory,
+                          {
+                            status: nextOrderStatus,
+                            timestamp: now,
+                            updatedBy: actorId,
+                            note:
+                              nextStatus === 'picked_up'
+                                ? 'Picked up from restaurant'
+                                : nextStatus === 'out_for_delivery'
+                                ? 'Rider en route to customer'
+                                : 'Delivered & OTP verified',
+                          },
+                        ],
+                      }
+                    : o
+                )
+              : state.orders,
+          deliveryPartners:
+            nextStatus === 'delivered' && delivery.deliveryPartnerId
+              ? state.deliveryPartners.map((p) =>
+                  p.id === delivery.deliveryPartnerId
+                    ? {
+                        ...p,
+                        totalDeliveries: p.totalDeliveries + 1,
+                        completedDeliveries: p.completedDeliveries + 1,
+                        earnings: p.earnings + delivery.earnings + (delivery.tip ?? 0),
+                      }
+                    : p
+                )
+              : state.deliveryPartners,
+          transactions:
+            nextStatus === 'delivered'
+              ? state.transactions.map((t) =>
+                  t.orderId === order.id
+                    ? { ...t, status: 'completed', deliveryPartnerId: delivery.deliveryPartnerId, updatedAt: now }
+                    : t
+                )
+              : state.transactions,
+          notifications:
+            nextStatus === 'delivered' || nextStatus === 'out_for_delivery'
+              ? [
+                  {
+                    id: generateId('notif-'),
+                    userId: order.customerId,
+                    type: nextStatus === 'delivered' ? 'order_delivered' : 'order_out_for_delivery',
+                    title: nextStatus === 'delivered' ? `Order ${order.orderNumber} Delivered!` : `Order ${order.orderNumber} Out for Delivery`,
+                    message:
+                      nextStatus === 'delivered'
+                        ? 'Enjoy your meal! Please leave a quick rating.'
+                        : `Rider is heading to you. Delivery OTP: ${order.otp ?? delivery.otp}`,
+                    isRead: false,
+                    actionUrl: '/customer',
+                    createdAt: now,
+                  },
+                  ...state.notifications,
+                ]
+              : state.notifications,
+        }));
+
+        return { ok: true, message: `Delivery ${delivery.orderNumber} updated to ${nextStatus.replaceAll('_', ' ')}.` };
+      },
+
+      reportDeliveryIssue: (deliveryId, issue) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          deliveries: state.deliveries.map((d) =>
+            d.id === deliveryId
+              ? {
+                  ...d,
+                  issueReported: { ...issue, id: generateId('iss-'), reportedAt: now, resolved: false },
+                  updatedAt: now,
+                }
+              : d
+          ),
+        }));
+      },
+
+      resolveDeliveryIssue: (deliveryId) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          deliveries: state.deliveries.map((d) =>
+            d.id === deliveryId && d.issueReported
+              ? { ...d, issueReported: { ...d.issueReported, resolved: true, resolvedAt: now }, updatedAt: now }
+              : d
+          ),
+        }));
+      },
+
+      addDeliveryZone: (zone) => {
+        set((state) => ({ deliveryZones: [...state.deliveryZones, { ...zone, id: generateId('zone-') }] }));
+      },
+
+      updateDeliveryZone: (id, patch) => {
+        set((state) => ({
+          deliveryZones: state.deliveryZones.map((z) => (z.id === id ? { ...z, ...patch } : z)),
+        }));
+      },
+
+      toggleUserActive: (userId, actorId) => {
+        const target = get().users.find((u) => u.id === userId);
+        if (!target) return;
+        set((state) => ({
+          users: state.users.map((u) => (u.id === userId ? { ...u, isActive: !u.isActive } : u)),
+          auditLogs: [
+            createAudit(
+              actorId,
+              state.users,
+              target.isActive ? 'SUSPENDED_USER' : 'ACTIVATED_USER',
+              'User',
+              userId,
+              `${target.isActive ? 'Suspended' : 'Activated'} account ${target.email}`
+            ),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      verifyRestaurant: (restaurantId, verified, actorId) => {
+        set((state) => ({
+          restaurants: state.restaurants.map((r) => (r.id === restaurantId ? { ...r, isVerified: verified } : r)),
+          auditLogs: [
+            createAudit(
+              actorId,
+              state.users,
+              verified ? 'APPROVED_RESTAURANT' : 'REVOKED_RESTAURANT',
+              'Restaurant',
+              restaurantId,
+              `${verified ? 'Verified' : 'Revoked verification for'} restaurant ${restaurantId}`
+            ),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      updateRestaurantCommission: (restaurantId, commissionRate, actorId) => {
+        set((state) => ({
+          restaurants: state.restaurants.map((r) => (r.id === restaurantId ? { ...r, commissionRate } : r)),
+          auditLogs: [
+            createAudit(
+              actorId,
+              state.users,
+              'UPDATED_COMMISSION_RATE',
+              'Restaurant',
+              restaurantId,
+              `Updated commission rate to ${commissionRate}%`
+            ),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      verifyDeliveryPartner: (partnerId, verified, actorId) => {
+        set((state) => ({
+          deliveryPartners: state.deliveryPartners.map((p) =>
+            p.id === partnerId
+              ? { ...p, isVerified: verified, documents: p.documents.map((d) => ({ ...d, verified })) }
+              : p
+          ),
+          auditLogs: [
+            createAudit(
+              actorId,
+              state.users,
+              verified ? 'VERIFIED_PARTNER' : 'UNVERIFIED_PARTNER',
+              'DeliveryPartner',
+              partnerId,
+              `Partner KYC verification set to ${verified}`
+            ),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      updatePlatformSettings: (patch, actorId) => {
+        set((state) => ({
+          settings: { ...state.settings, ...patch },
+          auditLogs: [
+            createAudit(actorId, state.users, 'UPDATED_SETTINGS', 'PlatformSettings', 'global', 'Updated platform configuration'),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      processSettlement: (settlementId, actorId) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          settlements: state.settlements.map((s) =>
+            s.id === settlementId ? { ...s, status: 'completed', paidAt: now } : s
+          ),
+          auditLogs: [
+            createAudit(actorId, state.users, 'SETTLEMENT_DISBURSED', 'Settlement', settlementId, `Disbursed settlement ${settlementId}`),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      processPayout: (payoutId, actorId) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          payouts: state.payouts.map((p) =>
+            p.id === payoutId ? { ...p, status: 'completed', paidAt: now } : p
+          ),
+          auditLogs: [
+            createAudit(actorId, state.users, 'PAYOUT_DISBURSED', 'Payout', payoutId, `Disbursed rider payout ${payoutId}`),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      updateRefundStatus: (refundId, status, actorId, rejectionReason) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          refunds: state.refunds.map((r) =>
+            r.id === refundId
+              ? { ...r, status, processedAt: now, approvedBy: actorId, rejectionReason }
+              : r
+          ),
+          auditLogs: [
+            createAudit(actorId, state.users, 'REFUND_UPDATED', 'Refund', refundId, `Refund marked as ${status}`),
+            ...state.auditLogs,
+          ],
+        }));
+      },
+
+      addTicket: (ticket) => {
+        const now = new Date().toISOString();
+        const newTicket: SupportTicket = {
+          id: generateId('tkt-'),
+          ticketNumber: generateTicketNumber(),
+          ...ticket,
+          status: 'open',
+          messages: [
+            {
+              id: generateId('tm-'),
+              ticketId: 'pending',
+              userId: ticket.customerId,
+              userName: ticket.customerName,
+              userRole: 'customer',
+              message: ticket.description,
+              isInternal: false,
+              createdAt: now,
+            },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({ supportTickets: [newTicket, ...state.supportTickets] }));
+        return newTicket;
+      },
+
+      updateTicketStatus: (ticketId, status, resolution) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          supportTickets: state.supportTickets.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  status,
+                  resolution: resolution ?? t.resolution,
+                  resolvedAt: status === 'resolved' || status === 'closed' ? now : t.resolvedAt,
+                  updatedAt: now,
+                }
+              : t
+          ),
+        }));
+      },
+
+      assignTicket: (ticketId, staffName) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          supportTickets: state.supportTickets.map((t) =>
+            t.id === ticketId ? { ...t, assignedTo: staffName, assignedAt: now, status: 'in_progress', updatedAt: now } : t
+          ),
+        }));
+      },
+
+      addTicketMessage: (ticketId, msg) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          supportTickets: state.supportTickets.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  updatedAt: now,
+                  messages: [
+                    ...t.messages,
+                    {
+                      id: generateId('tm-'),
+                      ticketId,
+                      userId: msg.userId,
+                      userName: msg.userName,
+                      userRole: msg.userRole,
+                      message: msg.message,
+                      isInternal: Boolean(msg.isInternal),
+                      createdAt: now,
+                    },
+                  ],
+                }
+              : t
+          ),
+        }));
+      },
+
+      addFAQ: (faq) => {
+        set((state) => ({
+          faqs: [{ ...faq, id: generateId('faq-'), updatedAt: new Date().toISOString().slice(0, 10) }, ...state.faqs],
+        }));
+      },
+
+      toggleFAQPublished: (id) => {
+        set((state) => ({
+          faqs: state.faqs.map((f) => (f.id === id ? { ...f, isPublished: !f.isPublished } : f)),
+        }));
+      },
+
+      addCampaign: (campaign) => {
+        const now = new Date().toISOString();
+        set((state) => ({
+          campaigns: [
+            {
+              ...campaign,
+              id: generateId('camp-'),
+              spent: 0,
+              metrics: { impressions: 1200, clicks: 240, conversions: 42, revenue: 21500, roi: 2.1 },
+              createdAt: now,
+              updatedAt: now,
+            },
+            ...state.campaigns,
+          ],
+        }));
+      },
+
+      updateCampaignStatus: (id, status) => {
+        set((state) => ({
+          campaigns: state.campaigns.map((c) => (c.id === id ? { ...c, status, updatedAt: new Date().toISOString() } : c)),
+        }));
+      },
+
+      addCoupon: (coupon) => {
+        set((state) => ({
+          coupons: [{ ...coupon, id: generateId('coup-'), usedCount: 0, createdAt: new Date().toISOString() }, ...state.coupons],
+        }));
+      },
+
+      toggleCouponActive: (id) => {
+        set((state) => ({
+          coupons: state.coupons.map((c) => (c.id === id ? { ...c, isActive: !c.isActive } : c)),
+        }));
+      },
+
+      addBanner: (banner) => {
+        set((state) => ({ banners: [{ ...banner, id: generateId('ban-') }, ...state.banners] }));
+      },
+
+      toggleBannerActive: (id) => {
+        set((state) => ({
+          banners: state.banners.map((b) => (b.id === id ? { ...b, isActive: !b.isActive } : b)),
+        }));
+      },
+
+      broadcastPromoNotification: (title, message) => {
+        const now = new Date().toISOString();
+        const customers = get().users.filter((u) => u.role === 'customer');
+        const newNotifs: Notification[] = customers.map((c) => ({
+          id: generateId('notif-'),
+          userId: c.id,
+          type: 'promo_offer',
+          title,
+          message,
+          isRead: false,
+          actionUrl: '/explore/restaurants',
+          createdAt: now,
+        }));
+        set((state) => ({ notifications: [...newNotifs, ...state.notifications] }));
+      },
+
+      markNotificationRead: (id) => {
+        set((state) => ({
+          notifications: state.notifications.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+        }));
+      },
+
+      markAllNotificationsRead: (userId) => {
+        set((state) => ({
+          notifications: state.notifications.map((n) => (n.userId === userId ? { ...n, isRead: true } : n)),
+        }));
+      },
+
+      resetDemoState: () => set({ ...initialData() }),
+    }),
+    {
+      name: STORAGE_KEYS.platformState,
+      storage: createJSONStorage(() => localStorage),
+    }
+  )
+);

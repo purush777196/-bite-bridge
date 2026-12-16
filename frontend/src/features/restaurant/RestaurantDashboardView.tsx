@@ -43,6 +43,7 @@ import { SpecialMenusSection } from './SpecialMenusSection';
 import { HappyHourDiscountsSection } from './HappyHourDiscountsSection';
 import { RestaurantCouponSection } from './RestaurantCouponSection';
 import { MinimumOrderSettingsCard } from './MinimumOrderSettingsCard';
+import { DailyOrderCapacityCard } from './DailyOrderCapacityCard';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type {
@@ -1522,6 +1523,8 @@ export function RestaurantDashboardView() {
           </div>
 
           <MinimumOrderSettingsCard restaurant={myRestaurant} />
+
+          <DailyOrderCapacityCard restaurant={myRestaurant} orders={restOrders} />
         </div>
       )}
 

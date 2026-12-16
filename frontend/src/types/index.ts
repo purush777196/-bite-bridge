@@ -68,6 +68,8 @@ export interface Restaurant {
   minimumOrder: number;
   minimumOrderEnabled?: boolean;
   pickupMinimumOrder?: number;
+  dailyOrderLimitEnabled?: boolean;
+  maxDailyOrders?: number;
   isOpen: boolean;
   openingHours: OpeningHours[];
   holidays?: RestaurantHoliday[];

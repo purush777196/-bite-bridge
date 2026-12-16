@@ -711,6 +711,18 @@ export interface KitchenStaffMember {
   phone: string;
 }
 
+export type KitchenShiftType = 'Morning' | 'Afternoon' | 'Night';
+
+export interface KitchenShift {
+  id: string;
+  staffId: string;
+  staffName: string;
+  shiftDate: string; // YYYY-MM-DD
+  shiftType: KitchenShiftType;
+  startTime: string; // HH:mm
+  endTime: string;   // HH:mm
+}
+
 export interface DeliveryZone {
   id: string;
   name: string;

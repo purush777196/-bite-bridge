@@ -159,6 +159,7 @@ export function AdminOverviewSection({
   const [statusChartFilter, setStatusChartFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [topRestSort, setTopRestSort] = useState<'orders' | 'revenue' | 'rating'>('orders');
   const [topPartnerSort, setTopPartnerSort] = useState<'completed' | 'rating' | 'active'>('completed');
+  const [alertTab, setAlertTab] = useState<'all' | 'awaiting' | 'unassigned'>('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -387,6 +388,29 @@ export function AdminOverviewSection({
       recent: combined.slice(0, 4),
     };
   }, [restaurants, deliveryPartners, users]);
+
+  const orderAlerts = useMemo(() => {
+    const awaiting = orders.filter((o) => o.status === 'pending');
+    const unassigned = orders.filter(
+      (o) => !o.deliveryPartnerId && !['delivered', 'cancelled'].includes(o.status)
+    );
+    const seen = new Set<string>();
+    const allAlerts = [...awaiting, ...unassigned].filter((o) => {
+      if (seen.has(o.id)) return false;
+      seen.add(o.id);
+      return true;
+    });
+    const list =
+      alertTab === 'awaiting' ? awaiting : alertTab === 'unassigned' ? unassigned : allAlerts;
+    return {
+      awaitingCount: awaiting.length,
+      unassignedCount: unassigned.length,
+      totalCount: allAlerts.length,
+      items: list
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 4),
+    };
+  }, [orders, alertTab]);
 
   const recentOrders = useMemo(
     () =>
@@ -858,6 +882,75 @@ export function AdminOverviewSection({
                       </p>
                     </div>
                     <StatusBadge status="pending" label="Pending" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Pending Orders Alert Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Pending Orders Alert</h3>
+                <p className="text-xs text-slate-500">
+                  {orderAlerts.awaitingCount} awaiting acceptance • {orderAlerts.unassignedCount} unassigned to rider
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                  {(
+                    [
+                      ['all', `All (${orderAlerts.totalCount})`],
+                      ['awaiting', `Awaiting (${orderAlerts.awaitingCount})`],
+                      ['unassigned', `Unassigned (${orderAlerts.unassignedCount})`],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setAlertTab(id)}
+                      className={`rounded-md px-2 py-1 font-semibold ${
+                        alertTab === id ? 'bg-[#F97316] text-white' : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('orders')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {orderAlerts.items.length === 0 ? (
+              <EmptyState
+                title="No orders requiring attention"
+                description="All active orders have been accepted and assigned."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {orderAlerts.items.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => onNavigateTab('orders')}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-left text-xs transition hover:border-orange-200 hover:bg-orange-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900 dark:text-white">
+                        {o.orderNumber} • {o.restaurantName}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {o.customerName} • {formatDateTime(o.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status={o.status} />
                   </button>
                 ))}
               </div>

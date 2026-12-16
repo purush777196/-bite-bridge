@@ -29,6 +29,7 @@ import { CategoryPieChart, RevenueAreaChart } from '@/components/charts/Charts';
 import { AdminOverviewSection } from '@/features/admin/AdminOverviewSection';
 import { AdminUsersSection } from '@/features/admin/AdminUsersSection';
 import { AdminApprovalsSection } from '@/features/admin/AdminApprovalsSection';
+import { AdminOperationsSection } from '@/features/admin/AdminOperationsSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
@@ -273,17 +274,29 @@ export function AdminDashboardView() {
         </div>
       )}
 
-      {activeTab === 'orders' && (
-        <div className="space-y-6">
-          <div>
-            <h2 className="mb-3 font-heading text-base font-bold">Live Orders Monitor</h2>
-            <DataTable data={orders} columns={orderCols} rowKey={(o) => o.id} />
-          </div>
-          <div>
-            <h2 className="mb-3 font-heading text-base font-bold">Recent Transactions</h2>
-            <DataTable data={transactions} columns={txnCols} rowKey={(t) => t.id} />
-          </div>
-        </div>
+      {(activeTab === 'orders' || activeTab === 'complaints' || activeTab === 'audit' || activeTab === 'settings') && (
+        <AdminOperationsSection
+          mode={activeTab}
+          adminId={user?.id ?? 'user-admin-1'}
+          adminName={user?.name ?? 'Super Admin'}
+          orders={orders}
+          supportTickets={supportTickets}
+          auditLogs={auditLogs}
+          settings={settings}
+          onUpdateTicketStatus={(ticketId, status, resolution) =>
+            usePlatformStore.getState().updateTicketStatus(ticketId, status, resolution)
+          }
+          onAddTicketNote={(ticketId, message) =>
+            usePlatformStore.getState().addTicketMessage(ticketId, {
+              userId: user?.id ?? 'user-admin-1',
+              userName: user?.name ?? 'Super Admin',
+              userRole: 'admin',
+              message,
+              isInternal: true,
+            })
+          }
+          onUpdateSettings={(patch) => updatePlatformSettings(patch, user?.id ?? 'user-admin-1')}
+        />
       )}
 
       {activeTab === 'commissions' && (

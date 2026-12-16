@@ -28,6 +28,7 @@ import { OrderTimeline } from '@/components/ui/OrderTimeline';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { FoodItemModal } from '@/components/ui/FoodItemModal';
 import { Modal } from '@/components/ui/Modal';
+import { ReviewsAndLoyaltySection } from '@/features/customer/ReviewsAndLoyaltySection';
 import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
@@ -52,6 +53,7 @@ export function CustomerDashboardView() {
     favoriteRestaurantIds,
     favoriteFoodIds,
     notifications,
+    reviews,
     settings,
     updateCartQuantity,
     removeFromCart,
@@ -173,6 +175,12 @@ export function CustomerDashboardView() {
     { id: 'history', label: 'Order History', icon: <History className="h-4 w-4" /> },
     { id: 'favorites', label: 'Favorites', icon: <Heart className="h-4 w-4" /> },
     { id: 'addresses', label: 'Addresses', icon: <MapPin className="h-4 w-4" /> },
+    {
+      id: 'reviews',
+      label: 'Ratings & Reviews',
+      icon: <Star className="h-4 w-4" />,
+      badge: pastOrders.filter((o) => o.status === 'delivered' && !o.rating).length,
+    },
     { id: 'rewards', label: 'Loyalty & Rewards', icon: <Award className="h-4 w-4" /> },
     { id: 'notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" />, badge: myNotifs.filter((n) => !n.isRead).length },
     { id: 'settings', label: 'Profile & Settings', icon: <Settings className="h-4 w-4" /> },
@@ -769,6 +777,23 @@ export function CustomerDashboardView() {
             ))}
           </div>
         </div>
+      )}
+
+      {/* Ratings & Reviews */}
+      {activeTab === 'reviews' && (
+        <ReviewsAndLoyaltySection
+          reviews={reviews}
+          restaurants={restaurants}
+          pastOrders={pastOrders}
+          loyaltyPoints={loyaltyPoints}
+          currentUserId={user?.id ?? 'user-customer-1'}
+          onRateOrder={(orderId) => {
+            setReviewOrderId(orderId);
+            setReviewRating(5);
+            setReviewComment('');
+          }}
+          onOpenRewards={() => setActiveTab('rewards')}
+        />
       )}
 
       {/* Loyalty Rewards */}

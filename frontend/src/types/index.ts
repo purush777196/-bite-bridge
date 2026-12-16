@@ -67,6 +67,7 @@ export interface Restaurant {
   minimumOrder: number;
   isOpen: boolean;
   openingHours: OpeningHours[];
+  holidays?: RestaurantHoliday[];
   tags: string[];
   isVerified: boolean;
   isFeatured: boolean;
@@ -80,6 +81,14 @@ export interface OpeningHours {
   open: string;
   close: string;
   isClosed: boolean;
+}
+
+export interface RestaurantHoliday {
+  id: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  reason: string;
 }
 
 export interface FoodCategory {

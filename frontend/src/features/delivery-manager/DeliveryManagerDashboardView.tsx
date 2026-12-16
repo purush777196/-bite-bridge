@@ -500,6 +500,65 @@ export function DeliveryManagerDashboardView() {
             <h2 className="mb-4 font-heading text-base font-bold">Average Delivery Time by Zone (Minutes)</h2>
             <OrdersBarChart data={ZONE_CHART} color="#F97316" height={280} />
           </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Delivery Zone Performance</h2>
+            {deliveryZones.length === 0 ? (
+              <EmptyState
+                title="No delivery zones"
+                description="Add delivery zones to track zone-level performance."
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {deliveryZones.map((zone) => {
+                  const zoneDeliveries = deliveries.filter(
+                    (d) =>
+                      zone.pincodes.includes(d.customerAddress.pincode) ||
+                      zone.pincodes.includes(d.restaurantAddress.pincode)
+                  );
+                  const total = zoneDeliveries.length;
+                  const completed = zoneDeliveries.filter((d) => d.status === 'delivered').length;
+                  const failed = zoneDeliveries.filter((d) => d.status === 'failed').length;
+                  const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+                  return (
+                    <div
+                      key={zone.id}
+                      className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {zone.name}
+                        </h3>
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                          {completionRate}%
+                        </span>
+                      </div>
+                      {total === 0 ? (
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                          No delivery data for this zone yet.
+                        </p>
+                      ) : (
+                        <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Total</p>
+                            <p className="font-heading font-bold text-slate-900 dark:text-white">{total}</p>
+                          </div>
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Done</p>
+                            <p className="font-heading font-bold text-[#16A34A]">{completed}</p>
+                          </div>
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Failed</p>
+                            <p className="font-heading font-bold text-rose-600">{failed}</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

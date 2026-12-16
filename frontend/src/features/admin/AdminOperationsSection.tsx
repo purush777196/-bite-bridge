@@ -36,6 +36,21 @@ import type {
 import { formatCurrency, formatDate, formatDateTime } from '@/utils';
 
 export type OperationsMode = 'orders' | 'complaints' | 'audit' | 'settings';
+export type OrderPriority = 'critical' | 'high' | 'normal' | 'low';
+
+function getOrderPriority(order: Order): OrderPriority {
+  if (order.paymentStatus === 'failed') return 'critical';
+  if (order.status === 'delivered' || order.status === 'cancelled') return 'low';
+  if (order.status === 'pending' || order.status === 'on_the_way' || order.total >= 1000) return 'high';
+  return 'normal';
+}
+
+const PRIORITY_BADGE_CLASSES: Record<OrderPriority, string> = {
+  critical: 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300',
+  high: 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
+  normal: 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
+  low: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+};
 
 interface AdminOperationsSectionProps {
   mode: OperationsMode;
@@ -65,6 +80,7 @@ export function AdminOperationsSection({
   // Orders state
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [orderPriorityFilter, setOrderPriorityFilter] = useState<'all' | OrderPriority>('all');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | PaymentStatus>('all');
   const [orderDateFilter, setOrderDateFilter] = useState<'all' | '7d' | '30d' | '90d'>('all');
   const [orderSortAsc, setOrderSortAsc] = useState(false);
@@ -114,6 +130,7 @@ export function AdminOperationsSection({
     return orders
       .filter((o) => {
         if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+        if (orderPriorityFilter !== 'all' && getOrderPriority(o) !== orderPriorityFilter) return false;
         if (paymentStatusFilter !== 'all' && o.paymentStatus !== paymentStatusFilter) return false;
         if (orderDateFilter !== 'all') {
           const days = orderDateFilter === '7d' ? 7 : orderDateFilter === '30d' ? 30 : 90;
@@ -133,7 +150,7 @@ export function AdminOperationsSection({
         const cmp = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
         return orderSortAsc ? cmp : -cmp;
       });
-  }, [orders, orderSearch, orderStatusFilter, paymentStatusFilter, orderDateFilter, orderSortAsc]);
+  }, [orders, orderSearch, orderStatusFilter, orderPriorityFilter, paymentStatusFilter, orderDateFilter, orderSortAsc]);
 
   const orderTotalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
   const safeOrderPage = Math.min(orderPage, orderTotalPages);
@@ -254,6 +271,21 @@ export function AdminOperationsSection({
                 <option value="cancelled">Cancelled</option>
               </select>
               <select
+                value={orderPriorityFilter}
+                onChange={(e) => {
+                  setOrderPriorityFilter(e.target.value as typeof orderPriorityFilter);
+                  setOrderPage(1);
+                }}
+                aria-label="Filter by order priority"
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="all">All Priorities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="normal">Normal</option>
+                <option value="low">Low</option>
+              </select>
+              <select
                 value={paymentStatusFilter}
                 onChange={(e) => {
                   setPaymentStatusFilter(e.target.value as typeof paymentStatusFilter);
@@ -295,6 +327,7 @@ export function AdminOperationsSection({
                     <th className="px-4 py-3">Restaurant</th>
                     <th className="px-4 py-3">Amount</th>
                     <th className="px-4 py-3">Order Status</th>
+                    <th className="px-4 py-3">Priority</th>
                     <th className="px-4 py-3">Payment</th>
                     <th className="px-4 py-3">
                       <button
@@ -311,18 +344,25 @@ export function AdminOperationsSection({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {pagedOrders.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-500">
+                      <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500">
                         No orders match your filters.
                       </td>
                     </tr>
                   ) : (
-                    pagedOrders.map((o) => (
+                    pagedOrders.map((o) => {
+                      const priority = getOrderPriority(o);
+                      return (
                       <tr key={o.id} className="hover:bg-orange-50/30 dark:hover:bg-slate-800/40">
                         <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">{o.orderNumber}</td>
                         <td className="px-4 py-3">{o.customerName}</td>
                         <td className="px-4 py-3">{o.restaurantName}</td>
                         <td className="px-4 py-3 font-semibold">{formatCurrency(o.total)}</td>
                         <td className="px-4 py-3"><StatusBadge status={o.status} /></td>
+                        <td className="px-4 py-3">
+                          <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ${PRIORITY_BADGE_CLASSES[priority]}`}>
+                            {priority}
+                          </span>
+                        </td>
                         <td className="px-4 py-3"><StatusBadge status={o.paymentStatus} /></td>
                         <td className="px-4 py-3 text-slate-500">{formatDate(o.createdAt)}</td>
                         <td className="px-4 py-3 text-right">
@@ -335,7 +375,8 @@ export function AdminOperationsSection({
                           </button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>

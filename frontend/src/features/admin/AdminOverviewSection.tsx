@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   CategoryPieChart,
+  MultiLineChart,
   OrdersBarChart,
   RevenueAreaChart,
 } from '@/components/charts/Charts';
@@ -162,6 +163,7 @@ export function AdminOverviewSection({
   const [topPartnerSort, setTopPartnerSort] = useState<'completed' | 'rating' | 'active'>('completed');
   const [alertTab, setAlertTab] = useState<'all' | 'awaiting' | 'unassigned'>('all');
   const [miniRevRange, setMiniRevRange] = useState<'7d' | '30d' | 'this_month'>('30d');
+  const [custGrowthRange, setCustGrowthRange] = useState<'7d' | '30d' | 'this_month'>('30d');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -436,6 +438,36 @@ export function AdminOverviewSection({
       series: Array.from(buckets.values()),
     };
   }, [transactions, miniRevRange, referenceNow]);
+
+  const customerGrowth = useMemo(() => {
+    const allCustomers = users.filter((u) => u.role === 'customer');
+    const inRange = allCustomers.filter((u) =>
+      isWithinDateRange(u.createdAt, custGrowthRange, referenceNow, '', '')
+    );
+    const prevBounds = getPreviousPeriodBounds(custGrowthRange, referenceNow, '', '');
+    const prevCount = prevBounds
+      ? allCustomers.filter((u) => {
+          const t = new Date(u.createdAt).getTime();
+          return !Number.isNaN(t) && t >= prevBounds.start && t <= prevBounds.end;
+        }).length
+      : null;
+
+    const buckets = new Map<string, { label: string; customers: number }>();
+    const sorted = [...inRange].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    for (const u of sorted) {
+      const label = formatDate(u.createdAt);
+      const cur = buckets.get(label) ?? { label, customers: 0 };
+      cur.customers += 1;
+      buckets.set(label, cur);
+    }
+    return {
+      total: inRange.length,
+      comparison: getComparisonSubtitle(inRange.length, prevCount),
+      series: Array.from(buckets.values()),
+    };
+  }, [users, custGrowthRange, referenceNow]);
 
   const recentOrders = useMemo(
     () =>
@@ -792,6 +824,48 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Customer Growth Chart */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Customer Growth</h3>
+                <p className="text-xs text-slate-500">
+                  {customerGrowth.total} new customers • {customerGrowth.comparison}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={custGrowthRange}
+                  onChange={(e) => setCustGrowthRange(e.target.value as typeof custGrowthRange)}
+                  aria-label="Customer growth date range"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="7d">Last 7 Days</option>
+                  <option value="30d">Last 30 Days</option>
+                  <option value="this_month">This Month</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('customers')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {customerGrowth.series.length > 0 ? (
+              <MultiLineChart
+                data={customerGrowth.series}
+                lines={[{ key: 'customers', name: 'New Customers', color: '#F97316' }]}
+              />
+            ) : (
+              <EmptyState
+                title="No customer growth data"
+                description="No customer registrations match the selected date range."
+              />
+            )}
           </div>
 
           {/* Top Restaurants & Top Delivery Partners Widgets */}

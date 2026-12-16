@@ -20,6 +20,7 @@ export interface User {
   role: UserRole;
   avatar?: string;
   isActive: boolean;
+  accountStatus?: 'active' | 'suspended' | 'inactive';
   createdAt: string;
   lastLoginAt?: string;
   preferences?: UserPreferences;
@@ -110,6 +111,28 @@ export interface AvailabilitySchedule {
   endTime: string;
 }
 
+export type DietaryLabel =
+  | 'Vegetarian'
+  | 'Non-Vegetarian'
+  | 'Vegan'
+  | 'Eggless'
+  | 'Gluten-Free'
+  | 'Dairy-Free'
+  | 'Jain Food';
+
+export type FoodAllergen =
+  | 'Milk'
+  | 'Eggs'
+  | 'Peanuts'
+  | 'Tree Nuts'
+  | 'Wheat'
+  | 'Soy'
+  | 'Fish'
+  | 'Shellfish'
+  | 'Sesame';
+
+export type AllergenInfoStatus = 'declared' | 'not_provided';
+
 export interface FoodItem {
   id: string;
   restaurantId: string;
@@ -121,11 +144,16 @@ export interface FoodItem {
   image: string;
   images?: string[];
   isVeg: boolean;
+  dietaryLabels?: DietaryLabel[];
   isAvailable: boolean;
+  isFeatured?: boolean;
+  featuredPriority?: number;
   availabilitySchedule?: AvailabilitySchedule;
   preparationTime: number;
   calories?: number;
   allergens?: string[];
+  allergenInfoStatus?: AllergenInfoStatus;
+  crossContaminationWarning?: string;
   tags: string[];
   customizations?: FoodCustomization[];
   rating: number;
@@ -407,6 +435,9 @@ export interface SupportTicket {
   assignedAt?: string;
   resolvedAt?: string;
   resolution?: string;
+  customerRating?: number;
+  customerFeedback?: string;
+  ratedAt?: string;
   messages: TicketMessage[];
   relatedOrderId?: string;
   relatedRestaurantId?: string;

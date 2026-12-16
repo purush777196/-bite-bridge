@@ -55,6 +55,7 @@ export function DeliveryPartnerDashboardView() {
 
   const partner = deliveryPartners.find((p) => p.userId === user?.id) ?? deliveryPartners[0];
   const [activeTab, setActiveTab] = useState('active');
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [issueModalDeliveryId, setIssueModalDeliveryId] = useState<string | null>(null);
   const [issueForm, setIssueForm] = useState<{ type: DeliveryIssue['type']; description: string }>({
@@ -196,22 +197,36 @@ export function DeliveryPartnerDashboardView() {
                       <>
                         <button
                           type="button"
+                          disabled={processingRequestId === req.id}
                           onClick={() => {
-                            const res = deliveryPartnerAccept(req.id, partner.id);
-                            if (res.ok) toast.success(res.message);
-                            else toast.error(res.message);
+                            if (processingRequestId === req.id) return;
+                            setProcessingRequestId(req.id);
+                            try {
+                              const res = deliveryPartnerAccept(req.id, partner.id);
+                              if (res.ok) toast.success(res.message);
+                              else toast.error(res.message);
+                            } finally {
+                              setProcessingRequestId(null);
+                            }
                           }}
-                          className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#16A34A] py-2.5 text-xs font-bold text-white hover:bg-[#15803D]"
+                          className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#16A34A] py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <Check className="h-4 w-4" /> Accept
                         </button>
                         <button
                           type="button"
+                          disabled={processingRequestId === req.id}
                           onClick={() => {
-                            const res = deliveryPartnerReject(req.id, partner.id);
-                            toast.info(res.message);
+                            if (processingRequestId === req.id) return;
+                            setProcessingRequestId(req.id);
+                            try {
+                              const res = deliveryPartnerReject(req.id, partner.id);
+                              toast.info(res.message);
+                            } finally {
+                              setProcessingRequestId(null);
+                            }
                           }}
-                          className="flex items-center justify-center gap-1 rounded-xl border border-rose-200 px-4 py-2.5 text-xs font-bold text-rose-600 hover:bg-rose-50"
+                          className="flex items-center justify-center gap-1 rounded-xl border border-rose-200 px-4 py-2.5 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <X className="h-4 w-4" /> Reject
                         </button>

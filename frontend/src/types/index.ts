@@ -70,6 +70,7 @@ export interface Restaurant {
   pickupMinimumOrder?: number;
   dailyOrderLimitEnabled?: boolean;
   maxDailyOrders?: number;
+  orderPause?: RestaurantOrderPause;
   isOpen: boolean;
   openingHours: OpeningHours[];
   holidays?: RestaurantHoliday[];
@@ -94,6 +95,23 @@ export interface RestaurantHoliday {
   startDate: string;
   endDate: string;
   reason: string;
+}
+
+export type PauseReason =
+  | 'Kitchen Overload'
+  | 'Staff Shortage'
+  | 'Ingredient Shortage'
+  | 'Other';
+
+export type PauseDurationMinutes = 15 | 30 | 60 | 120 | null;
+
+export interface RestaurantOrderPause {
+  isPaused: boolean;
+  reason: PauseReason;
+  customNote?: string;
+  durationMinutes: PauseDurationMinutes;
+  pausedAt: string;
+  expiresAt: string | null;
 }
 
 export interface FoodCategory {

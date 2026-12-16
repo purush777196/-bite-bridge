@@ -15,6 +15,12 @@ import {
   validateDailyCapacityConfig,
   type DailyCapacityConfigInput,
 } from '@/utils/dailyOrderCapacity';
+import {
+  buildOrderPauseRecord,
+  evaluateOrderPauseStatus,
+  validatePauseInput,
+  type OrderPauseInput,
+} from '@/utils/orderPause';
 
 const serverOrders = new Map<string, Order>(MOCK_ORDERS.map((o) => [o.id, { ...o }]));
 const serverRestaurants = new Map<string, Restaurant>(MOCK_RESTAURANTS.map((r) => [r.id, { ...r }]));
@@ -91,6 +97,78 @@ export function updateServerRestaurantDailyCapacity(
   return { ok: true, restaurant: updated };
 }
 
+function reconcilePauseIfExpired(restaurant: Restaurant, now: Date): Restaurant {
+  const pauseStatus = evaluateOrderPauseStatus(restaurant, now);
+  if (pauseStatus.expired) {
+    const cleared: Restaurant = {
+      ...restaurant,
+      orderPause: undefined,
+      updatedAt: now.toISOString(),
+    };
+    serverRestaurants.set(restaurant.id, cleared);
+    return cleared;
+  }
+  return restaurant;
+}
+
+export function getServerRestaurantPauseStatus(
+  restaurantId: string,
+  now: Date = new Date()
+):
+  | { ok: true; restaurant: Restaurant; pause: ReturnType<typeof evaluateOrderPauseStatus> }
+  | { ok: false; status: number; error: string } {
+  const raw = serverRestaurants.get(restaurantId);
+  if (!raw) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  const restaurant = reconcilePauseIfExpired(raw, now);
+  return {
+    ok: true,
+    restaurant,
+    pause: evaluateOrderPauseStatus(restaurant, now),
+  };
+}
+
+export function pauseServerRestaurantOrders(
+  actorUserId: string,
+  restaurantId: string,
+  input: OrderPauseInput,
+  now: Date = new Date()
+): { ok: true; restaurant: Restaurant } | { ok: false; status: number; error: string } {
+  const restaurant = serverRestaurants.get(restaurantId);
+  if (!restaurant) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  if (restaurant.ownerId !== actorUserId) {
+    return { ok: false, status: 403, error: 'Forbidden: you do not own this restaurant.' };
+  }
+  const err = validatePauseInput(input);
+  if (err) return { ok: false, status: 400, error: err };
+
+  const updated: Restaurant = {
+    ...restaurant,
+    orderPause: buildOrderPauseRecord(input, now),
+    updatedAt: now.toISOString(),
+  };
+  serverRestaurants.set(restaurantId, updated);
+  return { ok: true, restaurant: updated };
+}
+
+export function resumeServerRestaurantOrders(
+  actorUserId: string,
+  restaurantId: string,
+  now: Date = new Date()
+): { ok: true; restaurant: Restaurant } | { ok: false; status: number; error: string } {
+  const restaurant = serverRestaurants.get(restaurantId);
+  if (!restaurant) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  if (restaurant.ownerId !== actorUserId) {
+    return { ok: false, status: 403, error: 'Forbidden: you do not own this restaurant.' };
+  }
+  const updated: Restaurant = {
+    ...restaurant,
+    orderPause: undefined,
+    updatedAt: now.toISOString(),
+  };
+  serverRestaurants.set(restaurantId, updated);
+  return { ok: true, restaurant: updated };
+}
+
 /**
  * Atomically checks capacity and confirms an order in a single synchronous
  * step so concurrent calls cannot overshoot maxDailyOrders.
@@ -111,7 +189,17 @@ export function acceptServerOrderWithCapacity(
     return { ok: false, status: 409, error: `Order is already in "${order.status}" state.` };
   }
 
-  const cap = evaluateDailyOrderCapacity(restaurant, Array.from(serverOrders.values()), now);
+  const activeRestaurant = reconcilePauseIfExpired(restaurant, now);
+  const pauseStatus = evaluateOrderPauseStatus(activeRestaurant, now);
+  if (pauseStatus.isPaused) {
+    return {
+      ok: false,
+      status: 409,
+      error: `Order acceptance is temporarily paused: ${pauseStatus.reason}.`,
+    };
+  }
+
+  const cap = evaluateDailyOrderCapacity(activeRestaurant, Array.from(serverOrders.values()), now);
   if (cap.capacityReached) {
     return {
       ok: false,
@@ -227,12 +315,22 @@ export function executeAtomicCheckout(
     return { ok: false, status: 400, error: 'Unable to resolve restaurant.' };
   }
 
-  const restaurant = serverRestaurants.get(restaurantId);
-  if (restaurant) {
+  const rawRestaurant = serverRestaurants.get(restaurantId);
+  if (rawRestaurant) {
+    const now = new Date();
+    const restaurant = reconcilePauseIfExpired(rawRestaurant, now);
+    const pauseCheck = evaluateOrderPauseStatus(restaurant, now);
+    if (pauseCheck.isPaused) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Restaurant has temporarily paused new orders (${pauseCheck.reason}).`,
+      };
+    }
     const capCheck = evaluateDailyOrderCapacity(
       restaurant,
       Array.from(serverOrders.values()),
-      new Date()
+      now
     );
     if (capCheck.capacityReached) {
       return {

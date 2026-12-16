@@ -28,6 +28,7 @@ import { ConfirmDialog } from '@/components/ui/Modal';
 import { CategoryPieChart, RevenueAreaChart } from '@/components/charts/Charts';
 import { AdminOverviewSection } from '@/features/admin/AdminOverviewSection';
 import { AdminUsersSection } from '@/features/admin/AdminUsersSection';
+import { AdminApprovalsSection } from '@/features/admin/AdminApprovalsSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
@@ -237,77 +238,16 @@ export function AdminDashboardView() {
         />
       )}
 
-      {activeTab === 'restaurants' && (
-        <div className="space-y-4">
-          {restaurants.map((r) => (
-            <div key={r.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-heading text-base font-bold">{r.name}</h3>
-                  <StatusBadge status={r.isVerified ? 'approved' : 'pending'} label={r.isVerified ? 'Verified' : 'Pending Approval'} />
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {r.address.city} • {r.cuisine.join(', ')} • Commission {r.commissionRate}%
-                </p>
-              </div>
-              <div className="flex gap-2">
-                {!r.isVerified ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      verifyRestaurant(r.id, true, user?.id ?? 'user-admin-1');
-                      toast.success(`Approved ${r.name}!`);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#16A34A] px-3.5 py-2 text-xs font-bold text-white"
-                  >
-                    <Check className="h-3.5 w-3.5" /> Approve Partner
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      verifyRestaurant(r.id, false, user?.id ?? 'user-admin-1');
-                      toast.warning(`Revoked verification for ${r.name}`);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3.5 py-2 text-xs font-bold text-rose-600"
-                  >
-                    <X className="h-3.5 w-3.5" /> Suspend
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {activeTab === 'partners' && (
-        <div className="grid gap-4 md:grid-cols-3">
-          {deliveryPartners.map((p) => {
-            const pUser = users.find((u) => u.id === p.userId);
-            return (
-              <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="font-heading text-base font-bold">{pUser?.name ?? p.id}</h3>
-                    <p className="text-xs text-slate-500">{p.vehicleNumber} • {p.licenseNumber}</p>
-                  </div>
-                  <StatusBadge status={p.isVerified ? 'approved' : 'pending'} label={p.isVerified ? 'KYC Verified' : 'Pending KYC'} />
-                </div>
-                <p className="mt-3 text-xs text-slate-500">Documents submitted: {p.documents.length}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    verifyDeliveryPartner(p.id, !p.isVerified, user?.id ?? 'user-admin-1');
-                    toast.success(`Updated KYC status for ${pUser?.name ?? p.id}`);
-                  }}
-                  className={`mt-4 w-full rounded-xl py-2 text-xs font-bold text-white ${p.isVerified ? 'bg-slate-600' : 'bg-[#16A34A]'}`}
-                >
-                  {p.isVerified ? 'Revoke Verification' : 'Verify Documents & Approve'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+      {(activeTab === 'restaurants' || activeTab === 'partners') && (
+        <AdminApprovalsSection
+          key={activeTab}
+          initialTab={activeTab === 'partners' ? 'riders' : 'restaurants'}
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          users={users}
+          onVerifyRestaurant={(id, verified) => verifyRestaurant(id, verified, user?.id ?? 'user-admin-1')}
+          onVerifyPartner={(id, verified) => verifyDeliveryPartner(id, verified, user?.id ?? 'user-admin-1')}
+        />
       )}
 
       {activeTab === 'roles' && (

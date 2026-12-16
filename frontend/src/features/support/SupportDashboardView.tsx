@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DashboardLayout, type SidebarNavItem } from '@/components/layout/DashboardLayout';
-import { KPICard } from '@/components/ui/States';
+import { KPICard, EmptyState } from '@/components/ui/States';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { OrdersBarChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
@@ -47,6 +47,8 @@ export function SupportDashboardView() {
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
   const [selectedTicketId, setSelectedTicketId] = useState<string>(supportTickets[0]?.id ?? '');
   const [chatInput, setChatInput] = useState('');
+  const [faqSearch, setFaqSearch] = useState('');
+  const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [newFaq, setNewFaq] = useState({ category: 'Orders' as FAQItem['category'], question: '', answer: '' });
 
   const openTickets = supportTickets.filter((t) => t.status === 'open');
@@ -265,23 +267,65 @@ export function SupportDashboardView() {
               + Add FAQ
             </button>
           </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <input
+              type="search"
+              value={faqSearch}
+              onChange={(e) => setFaqSearch(e.target.value)}
+              placeholder="Search FAQs by question or answer..."
+              aria-label="Search FAQs"
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs outline-none focus:border-[#F97316] dark:border-slate-700 dark:bg-slate-800"
+            />
+          </div>
           <div className="space-y-3">
-            {faqs.map((f) => (
-              <div key={f.id} className="flex items-start justify-between gap-4 rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                <div>
-                  <span className="text-xs font-bold text-[#F97316]">{f.category}</span>
-                  <h3 className="mt-1 font-heading text-sm font-bold">{f.question}</h3>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{f.answer}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => toggleFAQPublished(f.id)}
-                  className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold text-white ${f.isPublished ? 'bg-[#16A34A]' : 'bg-slate-500'}`}
-                >
-                  {f.isPublished ? 'Published' : 'Hidden'}
-                </button>
-              </div>
-            ))}
+            {(() => {
+              const q = faqSearch.trim().toLowerCase();
+              const filteredFaqs = q
+                ? faqs.filter(
+                    (f) =>
+                      f.question.toLowerCase().includes(q) ||
+                      f.answer.toLowerCase().includes(q)
+                  )
+                : faqs;
+              if (filteredFaqs.length === 0) {
+                return (
+                  <EmptyState
+                    title="No matching FAQs"
+                    description="Try a different keyword or clear your search."
+                  />
+                );
+              }
+              return filteredFaqs.map((f) => {
+                const isOpen = openFaqId === f.id;
+                return (
+                  <div key={f.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="flex items-start justify-between gap-4">
+                      <button
+                        type="button"
+                        onClick={() => setOpenFaqId(isOpen ? null : f.id)}
+                        aria-expanded={isOpen}
+                        className="flex-1 text-left"
+                      >
+                        <span className="text-xs font-bold text-[#F97316]">{f.category}</span>
+                        <h3 className="mt-1 font-heading text-sm font-bold">{f.question}</h3>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFAQPublished(f.id)}
+                        className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold text-white ${f.isPublished ? 'bg-[#16A34A]' : 'bg-slate-500'}`}
+                      >
+                        {f.isPublished ? 'Published' : 'Hidden'}
+                      </button>
+                    </div>
+                    {isOpen && (
+                      <p className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                        {f.answer}
+                      </p>
+                    )}
+                  </div>
+                );
+              });
+            })()}
           </div>
         </div>
       )}

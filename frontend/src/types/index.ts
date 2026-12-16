@@ -120,6 +120,19 @@ export type DietaryLabel =
   | 'Dairy-Free'
   | 'Jain Food';
 
+export type FoodAllergen =
+  | 'Milk'
+  | 'Eggs'
+  | 'Peanuts'
+  | 'Tree Nuts'
+  | 'Wheat'
+  | 'Soy'
+  | 'Fish'
+  | 'Shellfish'
+  | 'Sesame';
+
+export type AllergenInfoStatus = 'declared' | 'not_provided';
+
 export interface FoodItem {
   id: string;
   restaurantId: string;
@@ -139,6 +152,8 @@ export interface FoodItem {
   preparationTime: number;
   calories?: number;
   allergens?: string[];
+  allergenInfoStatus?: AllergenInfoStatus;
+  crossContaminationWarning?: string;
   tags: string[];
   customizations?: FoodCustomization[];
   rating: number;

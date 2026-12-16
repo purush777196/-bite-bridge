@@ -40,7 +40,14 @@ import { ManageAddonsModal } from './ManageAddonsModal';
 import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import type { DietaryLabel, FoodCustomization, FoodItem, Order } from '@/types';
+import type {
+  AllergenInfoStatus,
+  DietaryLabel,
+  FoodAllergen,
+  FoodCustomization,
+  FoodItem,
+  Order,
+} from '@/types';
 import { exportToCSV, formatCurrency, formatDateTime, generateId } from '@/utils';
 
 const DIETARY_LABELS: DietaryLabel[] = [
@@ -77,6 +84,41 @@ function validateDietaryLabels(labels: DietaryLabel[]): string | null {
     }
   }
   return null;
+}
+
+const ALLERGEN_OPTIONS: FoodAllergen[] = [
+  'Milk',
+  'Eggs',
+  'Peanuts',
+  'Tree Nuts',
+  'Wheat',
+  'Soy',
+  'Fish',
+  'Shellfish',
+  'Sesame',
+];
+
+const LEGACY_ALLERGEN_MAP: Record<string, string> = {
+  Dairy: 'Milk',
+  Nuts: 'Tree Nuts',
+  Gluten: 'Wheat',
+};
+
+function normalizeAllergenList(list?: string[]): string[] {
+  if (!list) return [];
+  return Array.from(new Set(list.map((a) => LEGACY_ALLERGEN_MAP[a] ?? a)));
+}
+
+function getItemAllergenInfo(item: FoodItem): {
+  status: AllergenInfoStatus;
+  allergens: string[];
+  crossContaminationWarning: string;
+} {
+  const allergens = normalizeAllergenList(item.allergens);
+  const crossContaminationWarning = item.crossContaminationWarning?.trim() ?? '';
+  const status: AllergenInfoStatus =
+    item.allergenInfoStatus ?? (allergens.length > 0 || crossContaminationWarning.length > 0 ? 'declared' : 'not_provided');
+  return { status, allergens, crossContaminationWarning };
 }
 
 const SALES_SERIES = [
@@ -138,6 +180,7 @@ export function RestaurantDashboardView() {
   const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([]);
   const [menuFilter, setMenuFilter] = useState<'all' | 'featured' | 'bestsellers'>('all');
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryLabel>('all');
+  const [allergenFilter, setAllergenFilter] = useState<'all' | 'not_provided' | 'declared_any' | FoodAllergen>('all');
   const [menuSalesSort, setMenuSalesSort] = useState<'default' | 'highest' | 'lowest'>('default');
   const [salesWindow, setSalesWindow] = useState<'7d' | '30d' | 'all'>('30d');
   const [referenceNow] = useState(() => Date.now());
@@ -150,6 +193,9 @@ export function RestaurantDashboardView() {
     categoryId: categories.find((c) => c.restaurantId === restId)?.id ?? 'cat-1',
     isVeg: true,
     dietaryLabels: ['Vegetarian'] as DietaryLabel[],
+    allergenInfoStatus: 'not_provided' as AllergenInfoStatus,
+    allergens: [] as string[],
+    crossContaminationWarning: '',
     isAvailable: true,
     preparationTime: 15,
     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
@@ -245,6 +291,14 @@ export function RestaurantDashboardView() {
     if (dietaryFilter !== 'all') {
       base = base.filter((f) => getItemDietaryLabels(f).includes(dietaryFilter));
     }
+    if (allergenFilter !== 'all') {
+      base = base.filter((f) => {
+        const info = getItemAllergenInfo(f);
+        if (allergenFilter === 'not_provided') return info.status === 'not_provided';
+        if (allergenFilter === 'declared_any') return info.status === 'declared';
+        return info.status === 'declared' && info.allergens.includes(allergenFilter);
+      });
+    }
 
     if (menuSalesSort === 'highest') {
       return [...base].sort(
@@ -265,7 +319,7 @@ export function RestaurantDashboardView() {
       );
     }
     return base;
-  }, [restMenu, menuFilter, dietaryFilter, menuSalesSort, bestsellerRankMap, unitsSoldMap]);
+  }, [restMenu, menuFilter, dietaryFilter, allergenFilter, menuSalesSort, bestsellerRankMap, unitsSoldMap]);
   const restCategories = categories.filter((c) => c.restaurantId === restId);
   const restInventory = inventory.filter((i) => i.restaurantId === restId);
   const lowStockItems = restInventory.filter((i) => i.status === 'low_stock');
@@ -361,6 +415,7 @@ export function RestaurantDashboardView() {
         id: generateId('opt-'),
       })),
     }));
+    const allergenInfo = getItemAllergenInfo(item);
     setEditingItem(null);
     setItemForm({
       name: `${item.name} (Copy)`,
@@ -369,6 +424,9 @@ export function RestaurantDashboardView() {
       categoryId: item.categoryId,
       isVeg: item.isVeg,
       dietaryLabels: getItemDietaryLabels(item),
+      allergenInfoStatus: allergenInfo.status,
+      allergens: allergenInfo.allergens,
+      crossContaminationWarning: allergenInfo.crossContaminationWarning,
       isAvailable: false,
       preparationTime: item.preparationTime,
       image: item.image,
@@ -416,12 +474,32 @@ export function RestaurantDashboardView() {
       toast.error(dietaryError);
       return;
     }
+    const trimmedCrossWarning = itemForm.crossContaminationWarning.trim();
+    if (
+      itemForm.allergenInfoStatus === 'declared' &&
+      itemForm.allergens.length === 0 &&
+      !trimmedCrossWarning
+    ) {
+      toast.error(
+        'Select at least one allergen or add a cross-contamination warning, or switch to "Info Not Provided".'
+      );
+      return;
+    }
+    const normalizedAllergens =
+      itemForm.allergenInfoStatus === 'declared' ? itemForm.allergens : [];
+    const savedCrossWarning =
+      itemForm.allergenInfoStatus === 'declared' && trimmedCrossWarning
+        ? trimmedCrossWarning
+        : undefined;
     if (editingItem) {
       updateFoodItem(editingItem.id, {
         ...itemForm,
         name: trimmedName,
         price: numericPrice,
         preparationTime: numericPrep,
+        allergens: normalizedAllergens,
+        allergenInfoStatus: itemForm.allergenInfoStatus,
+        crossContaminationWarning: savedCrossWarning,
       });
       toast.success(`Updated ${trimmedName}`);
     } else {
@@ -434,6 +512,9 @@ export function RestaurantDashboardView() {
         image: itemForm.image.trim() || 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
         isVeg: itemForm.isVeg,
         dietaryLabels: itemForm.dietaryLabels,
+        allergens: normalizedAllergens,
+        allergenInfoStatus: itemForm.allergenInfoStatus,
+        crossContaminationWarning: savedCrossWarning,
         isAvailable: itemForm.isAvailable,
         preparationTime: numericPrep,
         customizations: itemForm.customizations,
@@ -678,6 +759,21 @@ export function RestaurantDashboardView() {
                   </option>
                 ))}
               </select>
+              <select
+                value={allergenFilter}
+                onChange={(e) => setAllergenFilter(e.target.value as typeof allergenFilter)}
+                aria-label="Filter by allergen information"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="all">All Allergen Info</option>
+                <option value="not_provided">Allergen Info Not Provided</option>
+                <option value="declared_any">Has Declared Allergens</option>
+                {ALLERGEN_OPTIONS.map((allergen) => (
+                  <option key={allergen} value={allergen}>
+                    Contains: {allergen}
+                  </option>
+                ))}
+              </select>
               {restMenu.length > 0 && (
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                   <input
@@ -717,6 +813,9 @@ export function RestaurantDashboardView() {
                     categoryId: restCategories[0]?.id ?? 'cat-1',
                     isVeg: true,
                     dietaryLabels: ['Vegetarian'],
+                    allergenInfoStatus: 'not_provided',
+                    allergens: [],
+                    crossContaminationWarning: '',
                     isAvailable: true,
                     preparationTime: 15,
                     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
@@ -815,6 +914,42 @@ export function RestaurantDashboardView() {
                             </span>
                           ))}
                         </div>
+                        {(() => {
+                          const allergenInfo = getItemAllergenInfo(item);
+                          if (allergenInfo.status === 'not_provided') {
+                            return (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                  Allergen Info Not Provided
+                                </span>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="mt-1.5 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {allergenInfo.allergens.map((allergen) => (
+                                  <span
+                                    key={allergen}
+                                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+                                  >
+                                    <AlertTriangle className="h-2.5 w-2.5" /> Allergen: {allergen}
+                                  </span>
+                                ))}
+                                {allergenInfo.allergens.length === 0 && (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
+                                    <AlertTriangle className="h-2.5 w-2.5" /> See Allergen Note (Not Certified Free)
+                                  </span>
+                                )}
+                              </div>
+                              {allergenInfo.crossContaminationWarning && (
+                                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                  Cross-contamination note: {allergenInfo.crossContaminationWarning}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -860,6 +995,7 @@ export function RestaurantDashboardView() {
                       <button
                         type="button"
                         onClick={() => {
+                          const allergenInfo = getItemAllergenInfo(item);
                           setEditingItem(item);
                           setItemForm({
                             name: item.name,
@@ -868,6 +1004,9 @@ export function RestaurantDashboardView() {
                             categoryId: item.categoryId,
                             isVeg: item.isVeg,
                             dietaryLabels: getItemDietaryLabels(item),
+                            allergenInfoStatus: allergenInfo.status,
+                            allergens: allergenInfo.allergens,
+                            crossContaminationWarning: allergenInfo.crossContaminationWarning,
                             isAvailable: item.isAvailable,
                             preparationTime: item.preparationTime,
                             image: item.image,
@@ -1552,6 +1691,89 @@ export function RestaurantDashboardView() {
             <p className="mt-2 text-[11px] text-slate-500">
               Restaurant-declared dietary info only — not a verified allergen safety guarantee.
             </p>
+          </div>
+          <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Allergen Declaration
+              </p>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItemForm({
+                      ...itemForm,
+                      allergenInfoStatus: 'not_provided',
+                    })
+                  }
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    itemForm.allergenInfoStatus === 'not_provided'
+                      ? 'bg-[#0F172A] text-white dark:bg-slate-200 dark:text-slate-900'
+                      : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Info Not Provided
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItemForm({
+                      ...itemForm,
+                      allergenInfoStatus: 'declared',
+                    })
+                  }
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    itemForm.allergenInfoStatus === 'declared'
+                      ? 'bg-rose-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Declare Allergens
+                </button>
+              </div>
+            </div>
+            {itemForm.allergenInfoStatus === 'declared' ? (
+              <>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {ALLERGEN_OPTIONS.map((allergen) => {
+                    const selected = itemForm.allergens.includes(allergen);
+                    return (
+                      <button
+                        key={allergen}
+                        type="button"
+                        onClick={() => {
+                          const exists = itemForm.allergens.includes(allergen);
+                          const nextAllergens = exists
+                            ? itemForm.allergens.filter((a) => a !== allergen)
+                            : [...itemForm.allergens, allergen];
+                          setItemForm({ ...itemForm, allergens: nextAllergens });
+                        }}
+                        className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${
+                          selected
+                            ? 'bg-rose-600 text-white ring-2 ring-rose-300'
+                            : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {allergen}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  type="text"
+                  value={itemForm.crossContaminationWarning}
+                  onChange={(e) =>
+                    setItemForm({ ...itemForm, crossContaminationWarning: e.target.value })
+                  }
+                  placeholder="Optional cross-contamination warning (e.g. Prepared in shared nut kitchen)"
+                  className="mt-2.5 w-full rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+              </>
+            ) : (
+              <p className="mt-2 text-[11px] text-slate-500">
+                Marked as &ldquo;Allergen Info Not Provided&rdquo;. Empty selections are never treated as allergen-free.
+              </p>
+            )}
           </div>
           {itemForm.customizations.length > 0 && (
             <p className="rounded-xl bg-orange-50/70 px-3 py-2 text-xs font-medium text-[#F97316] dark:bg-orange-500/10">

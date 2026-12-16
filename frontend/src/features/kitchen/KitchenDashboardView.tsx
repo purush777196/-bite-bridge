@@ -4,12 +4,15 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  Check,
   CheckCircle2,
   ChefHat,
   Clock,
+  Edit3,
   Flame,
   Kanban,
   Package,
+  Timer,
   User,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -19,7 +22,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { OrdersBarChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import type { KitchenOrderStatus } from '@/types';
+import type { KitchenOrder, KitchenOrderStatus } from '@/types';
 
 const PREP_STATS = [
   { label: '09:00', orders: 12 },
@@ -31,22 +34,56 @@ const PREP_STATS = [
 
 export function KitchenDashboardView() {
   const { user } = useAuthStore();
-  const { kitchenOrders, inventory, kitchenUpdateOrderStatus, updateInventoryQuantity } = usePlatformStore();
+  const {
+    kitchenOrders,
+    foodItems,
+    inventory,
+    kitchenUpdateOrderStatus,
+    updateKitchenOrderPrepTime,
+    updateFoodPreparationTime,
+    updateInventoryQuantity,
+  } = usePlatformStore();
 
   const [activeTab, setActiveTab] = useState('board');
   const [tick, setTick] = useState(() => Date.now());
+  const [editingOrderPrep, setEditingOrderPrep] = useState<{ id: string; value: string } | null>(null);
+  const [foodPrepDrafts, setFoodPrepDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const timer = setInterval(() => setTick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  const formatTimer = (startedAt?: string) => {
-    if (!startedAt) return '00:00';
-    const diffSec = Math.max(0, Math.floor((tick - new Date(startedAt).getTime()) / 1000));
-    const mins = Math.floor(diffSec / 60);
-    const secs = diffSec % 60;
+  const formatDuration = (totalSec: number) => {
+    const absSec = Math.max(0, Math.floor(Math.abs(totalSec)));
+    const mins = Math.floor(absSec / 60);
+    const secs = absSec % 60;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const getEstimatedMinutes = (ticket: KitchenOrder): number => {
+    if (ticket.estimatedPrepMinutes && ticket.estimatedPrepMinutes >= 1) {
+      return ticket.estimatedPrepMinutes;
+    }
+    const itemTimes = ticket.items.map(
+      (it) => foodItems.find((f) => f.id === it.foodItemId)?.preparationTime ?? 15
+    );
+    return Math.min(180, Math.max(15, ...itemTimes));
+  };
+
+  const getTicketTiming = (ticket: KitchenOrder) => {
+    const estMinutes = getEstimatedMinutes(ticket);
+    if (!ticket.startedAt || ticket.status === 'completed' || ticket.status === 'ready') {
+      return { estMinutes, elapsedSec: 0, remainingSec: estMinutes * 60, isExceeded: false };
+    }
+    const elapsedSec = Math.max(0, Math.floor((tick - new Date(ticket.startedAt).getTime()) / 1000));
+    const remainingSec = estMinutes * 60 - elapsedSec;
+    return {
+      estMinutes,
+      elapsedSec,
+      remainingSec,
+      isExceeded: remainingSec < 0,
+    };
   };
 
   const pending = kitchenOrders.filter((k) => k.status === 'pending');
@@ -54,13 +91,11 @@ export function KitchenDashboardView() {
   const ready = kitchenOrders.filter((k) => k.status === 'ready');
   const completed = kitchenOrders.filter((k) => k.status === 'completed');
 
-  const delayedOrders = preparing.filter((k) => {
-    if (!k.startedAt) return false;
-    return tick - new Date(k.startedAt).getTime() > 15 * 60000;
-  });
+  const delayedOrders = preparing.filter((k) => getTicketTiming(k).isExceeded);
 
   const navItems: SidebarNavItem[] = [
     { id: 'board', label: 'Kanban Order Board', icon: <Kanban className="h-4 w-4" />, badge: pending.length + preparing.length },
+    { id: 'prep-times', label: 'Prep Time Config', icon: <Timer className="h-4 w-4" /> },
     { id: 'ingredients', label: 'Ingredients & Stock', icon: <Package className="h-4 w-4" />, badge: inventory.filter((i) => i.status !== 'in_stock').length },
     { id: 'stats', label: 'Kitchen Performance', icon: <BarChart3 className="h-4 w-4" /> },
     { id: 'profile', label: 'Staff Profile', icon: <User className="h-4 w-4" /> },
@@ -70,6 +105,29 @@ export function KitchenDashboardView() {
     const res = kitchenUpdateOrderStatus(id, nextStatus, user?.id ?? 'user-kitchen-1');
     if (res.ok) toast.success(res.message);
     else toast.error(res.message);
+  };
+
+  const handleSaveOrderPrepTime = () => {
+    if (!editingOrderPrep) return;
+    const mins = Number(editingOrderPrep.value);
+    const res = updateKitchenOrderPrepTime(editingOrderPrep.id, mins);
+    if (res.ok) {
+      toast.success(res.message);
+      setEditingOrderPrep(null);
+    } else {
+      toast.error(res.message);
+    }
+  };
+
+  const handleSaveFoodPrepTime = (foodId: string, fallback: number) => {
+    const raw = foodPrepDrafts[foodId] ?? String(fallback);
+    const mins = Number(raw);
+    const res = updateFoodPreparationTime(foodId, mins);
+    if (res.ok) {
+      toast.success(res.message);
+    } else {
+      toast.error(res.message);
+    }
   };
 
   const columns: { key: KitchenOrderStatus; title: string; accent: string; actionLabel?: string; next?: KitchenOrderStatus }[] = [
@@ -90,16 +148,16 @@ export function KitchenDashboardView() {
     >
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KPICard title="New Queue" value={pending.length} subtitle="Ready to fire" icon={<Clock className="h-5 w-5" />} accent="gold" />
-        <KPICard title="Cooking Now" value={preparing.length} subtitle={`${delayedOrders.length} delayed alert(s)`} icon={<Flame className="h-5 w-5" />} accent="orange" />
+        <KPICard title="Cooking Now" value={preparing.length} subtitle={`${delayedOrders.length} exceeding est.`} icon={<Flame className="h-5 w-5" />} accent="orange" />
         <KPICard title="Ready for Rider" value={ready.length} subtitle="Awaiting pickup" icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
-        <KPICard title="Avg Prep Time" value="15.4 min" subtitle="SLA target: 18 min" icon={<ChefHat className="h-5 w-5" />} accent="navy" />
+        <KPICard title="Avg Prep Time" value="15.4 min" subtitle="Range: 1–180 min" icon={<ChefHat className="h-5 w-5" />} accent="navy" />
       </div>
 
       {delayedOrders.length > 0 && (
         <div className="mb-6 flex items-center gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm text-rose-800 dark:border-rose-900/40 dark:bg-rose-950/30 dark:text-rose-200">
           <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
           <span>
-            <strong>Delayed Order Alert:</strong> {delayedOrders.map((d) => d.orderNumber).join(', ')} exceeded 15-minute prep SLA!
+            <strong>Delayed Order Alert:</strong> {delayedOrders.map((d) => d.orderNumber).join(', ')} exceeded estimated preparation time!
           </span>
         </div>
       )}
@@ -121,49 +179,175 @@ export function KitchenDashboardView() {
                       No tickets
                     </p>
                   ) : (
-                    items.map((ticket) => (
-                      <div key={ticket.id} className="rounded-xl border border-orange-100 bg-orange-50/40 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">{ticket.orderNumber}</span>
-                          <StatusBadge status={ticket.priority} />
-                        </div>
+                    items.map((ticket) => {
+                      const timing = getTicketTiming(ticket);
+                      const isEditingPrep = editingOrderPrep?.id === ticket.id;
+                      const canEditPrep = ticket.status === 'pending' || ticket.status === 'preparing';
 
-                        {ticket.startedAt && ticket.status !== 'completed' && (
-                          <div className="mt-2 inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-[#FACC15]">
-                            <Clock className="h-3 w-3" /> {formatTimer(ticket.startedAt)}
+                      return (
+                        <div
+                          key={ticket.id}
+                          className={`rounded-xl border p-3.5 transition ${
+                            timing.isExceeded
+                              ? 'border-rose-400 bg-rose-50/70 ring-2 ring-rose-500/20 dark:border-rose-700 dark:bg-rose-950/25'
+                              : 'border-orange-100 bg-orange-50/40 dark:border-slate-700 dark:bg-slate-800/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">{ticket.orderNumber}</span>
+                            <div className="flex items-center gap-1.5">
+                              {timing.isExceeded && <StatusBadge status="urgent" label="Overdue" />}
+                              <StatusBadge status={ticket.priority} />
+                            </div>
                           </div>
-                        )}
 
-                        <ul className="mt-2.5 space-y-1 text-xs text-slate-700 dark:text-slate-200">
-                          {ticket.items.map((it) => (
-                            <li key={it.id} className="font-medium">
-                              {it.quantity}× {it.name}
-                            </li>
-                          ))}
-                        </ul>
+                          {/* Estimated & Remaining Prep Time */}
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 font-semibold text-slate-700 shadow-2xs dark:bg-slate-900 dark:text-slate-200">
+                              <Timer className="h-3 w-3 text-[#F97316]" /> Est: {timing.estMinutes}m
+                            </span>
 
-                        {ticket.specialInstructions && (
-                          <p className="mt-2 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
-                            Note: {ticket.specialInstructions}
-                          </p>
-                        )}
+                            {ticket.startedAt && ticket.status === 'preparing' && (
+                              <>
+                                <span className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2 py-0.5 font-mono font-bold text-[#FACC15]">
+                                  <Clock className="h-3 w-3" /> {formatDuration(timing.elapsedSec)}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center rounded-lg px-2 py-0.5 font-mono font-bold ${
+                                    timing.isExceeded
+                                      ? 'bg-rose-600 text-white'
+                                      : 'bg-emerald-100 text-[#16A34A] dark:bg-emerald-500/20'
+                                  }`}
+                                >
+                                  {timing.isExceeded
+                                    ? `+${formatDuration(timing.remainingSec)} over`
+                                    : `${formatDuration(timing.remainingSec)} left`}
+                                </span>
+                              </>
+                            )}
+                          </div>
 
-                        {col.next && col.actionLabel && (
-                          <button
-                            type="button"
-                            onClick={() => moveTicket(ticket.id, col.next!)}
-                            className="mt-3 w-full rounded-xl bg-[#F97316] py-2 text-xs font-bold text-white transition hover:bg-[#EA580C]"
-                          >
-                            {col.actionLabel}
-                          </button>
-                        )}
-                      </div>
-                    ))
+                          {canEditPrep && (
+                            <div className="mt-2">
+                              {isEditingPrep ? (
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={180}
+                                    value={editingOrderPrep.value}
+                                    onChange={(e) =>
+                                      setEditingOrderPrep({ id: ticket.id, value: e.target.value })
+                                    }
+                                    aria-label={`Prep minutes for ${ticket.orderNumber}`}
+                                    className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold dark:border-slate-700 dark:bg-slate-900"
+                                  />
+                                  <span className="text-[11px] text-slate-500">min</span>
+                                  <button
+                                    type="button"
+                                    onClick={handleSaveOrderPrepTime}
+                                    aria-label="Save prep time"
+                                    className="rounded-lg bg-[#16A34A] p-1 text-white"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOrderPrep({
+                                      id: ticket.id,
+                                      value: String(timing.estMinutes),
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#F97316] hover:underline"
+                                >
+                                  <Edit3 className="h-3 w-3" /> Update Est. Time
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          <ul className="mt-2.5 space-y-1 text-xs text-slate-700 dark:text-slate-200">
+                            {ticket.items.map((it) => (
+                              <li key={it.id} className="font-medium">
+                                {it.quantity}× {it.name}
+                              </li>
+                            ))}
+                          </ul>
+
+                          {ticket.specialInstructions && (
+                            <p className="mt-2 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
+                              Note: {ticket.specialInstructions}
+                            </p>
+                          )}
+
+                          {col.next && col.actionLabel && (
+                            <button
+                              type="button"
+                              onClick={() => moveTicket(ticket.id, col.next!)}
+                              className="mt-3 w-full rounded-xl bg-[#F97316] py-2 text-xs font-bold text-white transition hover:bg-[#EA580C]"
+                            >
+                              {col.actionLabel}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               </div>
             );
           })}
+        </div>
+      )}
+
+      {activeTab === 'prep-times' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="font-heading text-base font-bold">Food Item Preparation Times (1–180 Minutes)</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Configured times automatically set default prep estimates for incoming kitchen orders.
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {foodItems.map((item) => {
+              const draftVal = foodPrepDrafts[item.id] ?? String(item.preparationTime);
+              return (
+                <div key={item.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-[#16A34A]' : 'bg-rose-600'}`} />
+                      <h3 className="font-heading text-sm font-bold">{item.name}</h3>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">Current Est: {item.preparationTime} mins</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={draftVal}
+                      onChange={(e) =>
+                        setFoodPrepDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                      }
+                      aria-label={`Preparation minutes for ${item.name}`}
+                      className="w-24 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <span className="text-xs text-slate-500">mins</span>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveFoodPrepTime(item.id, item.preparationTime)}
+                      className="ml-auto rounded-xl bg-[#F97316] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#EA580C]"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

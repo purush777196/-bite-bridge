@@ -161,6 +161,8 @@ interface PlatformState {
   restaurantAcceptOrder: (orderId: string, actorId: string) => ActionResult;
   restaurantRejectOrder: (orderId: string, actorId: string, reason?: string) => ActionResult;
   kitchenUpdateOrderStatus: (kitchenOrderId: string, nextStatus: KitchenOrderStatus, actorId: string) => ActionResult;
+  updateKitchenOrderPrepTime: (kitchenOrderId: string, minutes: number) => ActionResult;
+  updateFoodPreparationTime: (foodItemId: string, minutes: number) => ActionResult;
   addFoodItem: (item: Omit<FoodItem, 'id' | 'rating' | 'reviewCount' | 'orderCount' | 'createdAt' | 'updatedAt'>) => FoodItem;
   updateFoodItem: (id: string, patch: Partial<FoodItem>) => void;
   deleteFoodItem: (id: string) => void;
@@ -589,6 +591,10 @@ export const usePlatformStore = create<PlatformState>()(
           return { ok: false, message: `Cannot accept an order in "${order.status}" state.` };
         }
         const now = new Date().toISOString();
+        const estMinutes = Math.min(
+          180,
+          Math.max(1, ...order.items.map((item) => item.foodItem.preparationTime || 15))
+        );
         const existingKO = get().kitchenOrders.find((ko) => ko.orderId === orderId);
         const newKO: KitchenOrder | null = existingKO
           ? null
@@ -608,7 +614,8 @@ export const usePlatformStore = create<PlatformState>()(
               status: 'pending',
               priority: order.items.reduce((s, i) => s + i.quantity, 0) >= 3 ? 'high' : 'normal',
               specialInstructions: order.specialInstructions,
-              estimatedReadyTime: new Date(Date.now() + 20 * 60000).toISOString(),
+              estimatedPrepMinutes: estMinutes,
+              estimatedReadyTime: new Date(Date.now() + estMinutes * 60000).toISOString(),
             };
 
         set((state) => ({
@@ -751,6 +758,41 @@ export const usePlatformStore = create<PlatformState>()(
         }));
 
         return { ok: true, message: `Ticket ${ko.orderNumber} moved to ${nextStatus}.` };
+      },
+
+      updateKitchenOrderPrepTime: (kitchenOrderId, minutes) => {
+        if (!Number.isFinite(minutes) || minutes < 1 || minutes > 180) {
+          return { ok: false, message: 'Preparation time must be between 1 and 180 minutes.' };
+        }
+        const rounded = Math.round(minutes);
+        const ko = get().kitchenOrders.find((k) => k.id === kitchenOrderId);
+        if (!ko) return { ok: false, message: 'Kitchen ticket not found.' };
+        const baseMs = ko.startedAt ? new Date(ko.startedAt).getTime() : Date.now();
+        const estimatedReadyTime = new Date(baseMs + rounded * 60000).toISOString();
+
+        set((state) => ({
+          kitchenOrders: state.kitchenOrders.map((k) =>
+            k.id === kitchenOrderId
+              ? { ...k, estimatedPrepMinutes: rounded, estimatedReadyTime }
+              : k
+          ),
+        }));
+        return { ok: true, message: `Updated ${ko.orderNumber} prep time to ${rounded} mins.` };
+      },
+
+      updateFoodPreparationTime: (foodItemId, minutes) => {
+        if (!Number.isFinite(minutes) || minutes < 1 || minutes > 180) {
+          return { ok: false, message: 'Preparation time must be between 1 and 180 minutes.' };
+        }
+        const rounded = Math.round(minutes);
+        const item = get().foodItems.find((f) => f.id === foodItemId);
+        if (!item) return { ok: false, message: 'Food item not found.' };
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === foodItemId ? { ...f, preparationTime: rounded, updatedAt: new Date().toISOString() } : f
+          ),
+        }));
+        return { ok: true, message: `Updated ${item.name} prep time to ${rounded} mins.` };
       },
 
       addFoodItem: (item) => {

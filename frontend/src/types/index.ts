@@ -235,6 +235,7 @@ export interface KitchenOrder {
   specialInstructions?: string;
   startedAt?: string;
   completedAt?: string;
+  estimatedPrepMinutes?: number;
   estimatedReadyTime?: string;
   assignedStaffId?: string;
 }

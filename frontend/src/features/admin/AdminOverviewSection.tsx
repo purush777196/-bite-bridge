@@ -605,6 +605,39 @@ export function AdminOverviewSection({
     };
   }, [filteredOrders]);
 
+  const customerRetention = useMemo(() => {
+    const counts = new Map<string, { name: string; count: number }>();
+    for (const o of filteredOrders) {
+      if (!o.customerId) continue;
+      const cur = counts.get(o.customerId) ?? { name: o.customerName || o.customerId, count: 0 };
+      cur.count += 1;
+      counts.set(o.customerId, cur);
+    }
+
+    const entries = Array.from(counts.entries());
+    const repeatList = entries
+      .filter(([, v]) => v.count >= 2)
+      .sort((a, b) => b[1].count - a[1].count);
+    const firstTimeCount = entries.filter(([, v]) => v.count === 1).length;
+    const repeatOrderTotal = repeatList.reduce((s, [, v]) => s + v.count, 0);
+    const repeatOrderPct =
+      filteredOrders.length > 0 ? Math.round((repeatOrderTotal / filteredOrders.length) * 100) : 0;
+
+    const chartData = [
+      { name: 'Repeat Customers', value: repeatList.length },
+      { name: 'First-Time Customers', value: firstTimeCount },
+    ].filter((d) => d.value > 0);
+
+    return {
+      totalCustomers: entries.length,
+      repeatCount: repeatList.length,
+      firstTimeCount,
+      repeatOrderPct,
+      topRepeat: repeatList.slice(0, 4).map(([id, v]) => ({ id, ...v })),
+      chartData,
+    };
+  }, [filteredOrders]);
+
   const recentOrders = useMemo(
     () =>
       [...filteredOrders]
@@ -960,6 +993,62 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Customer Retention Analytics Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Customer Repeat Behavior</h3>
+                <p className="text-xs text-slate-500">
+                  {customerRetention.totalCustomers} ordering customers • {customerRetention.repeatOrderPct}% repeat-order share ({DATE_RANGE_LABELS[dateRange].toLowerCase()}; 2+ orders in period)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('customers')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+              >
+                View All <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {customerRetention.totalCustomers === 0 ? (
+              <EmptyState
+                title="No customer order data"
+                description="No customer orders match the selected date range."
+              />
+            ) : (
+              <div className="grid gap-6 lg:grid-cols-2">
+                <CategoryPieChart data={customerRetention.chartData} />
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                      <p className="text-slate-500">Repeat Customers</p>
+                      <p className="mt-1 text-lg font-bold text-emerald-600">{customerRetention.repeatCount}</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                      <p className="text-slate-500">First-Time Customers</p>
+                      <p className="mt-1 text-lg font-bold text-sky-600">{customerRetention.firstTimeCount}</p>
+                    </div>
+                  </div>
+                  {customerRetention.topRepeat.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="font-bold text-slate-500">Customers with Repeat Orders</p>
+                      {customerRetention.topRepeat.map((c) => (
+                        <div
+                          key={c.id}
+                          className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800"
+                        >
+                          <span className="font-semibold">{c.name}</span>
+                          <span className="font-bold text-[#F97316]">{c.count} orders</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Delivery Performance Analytics Widget */}

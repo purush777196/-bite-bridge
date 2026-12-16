@@ -40,8 +40,44 @@ import { ManageAddonsModal } from './ManageAddonsModal';
 import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import type { FoodCustomization, FoodItem, Order } from '@/types';
+import type { DietaryLabel, FoodCustomization, FoodItem, Order } from '@/types';
 import { exportToCSV, formatCurrency, formatDateTime, generateId } from '@/utils';
+
+const DIETARY_LABELS: DietaryLabel[] = [
+  'Vegetarian',
+  'Non-Vegetarian',
+  'Vegan',
+  'Eggless',
+  'Gluten-Free',
+  'Dairy-Free',
+  'Jain Food',
+];
+
+const DIETARY_BADGE_STYLES: Record<DietaryLabel, string> = {
+  Vegetarian: 'bg-emerald-100 text-[#16A34A] dark:bg-emerald-500/20 dark:text-emerald-300',
+  'Non-Vegetarian': 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+  Vegan: 'bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300',
+  Eggless: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
+  'Gluten-Free': 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300',
+  'Dairy-Free': 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300',
+  'Jain Food': 'bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-300',
+};
+
+function getItemDietaryLabels(item: FoodItem): DietaryLabel[] {
+  if (item.dietaryLabels && item.dietaryLabels.length > 0) return item.dietaryLabels;
+  return [item.isVeg ? 'Vegetarian' : 'Non-Vegetarian'];
+}
+
+function validateDietaryLabels(labels: DietaryLabel[]): string | null {
+  if (labels.includes('Non-Vegetarian')) {
+    const conflicts: DietaryLabel[] = ['Vegetarian', 'Vegan', 'Eggless', 'Jain Food'];
+    const found = conflicts.find((c) => labels.includes(c));
+    if (found) {
+      return `Contradictory dietary labels: Non-Vegetarian cannot be combined with ${found}.`;
+    }
+  }
+  return null;
+}
 
 const SALES_SERIES = [
   { label: 'Mon', revenue: 18400, orders: 34 },
@@ -101,6 +137,7 @@ export function RestaurantDashboardView() {
   const [scheduleItemId, setScheduleItemId] = useState<string | null>(null);
   const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([]);
   const [menuFilter, setMenuFilter] = useState<'all' | 'featured' | 'bestsellers'>('all');
+  const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryLabel>('all');
   const [menuSalesSort, setMenuSalesSort] = useState<'default' | 'highest' | 'lowest'>('default');
   const [salesWindow, setSalesWindow] = useState<'7d' | '30d' | 'all'>('30d');
   const [referenceNow] = useState(() => Date.now());
@@ -112,6 +149,7 @@ export function RestaurantDashboardView() {
     price: 299,
     categoryId: categories.find((c) => c.restaurantId === restId)?.id ?? 'cat-1',
     isVeg: true,
+    dietaryLabels: ['Vegetarian'] as DietaryLabel[],
     isAvailable: true,
     preparationTime: 15,
     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
@@ -204,6 +242,9 @@ export function RestaurantDashboardView() {
     } else if (menuFilter === 'bestsellers') {
       base = restMenu.filter((f) => Boolean(bestsellerRankMap[f.id]));
     }
+    if (dietaryFilter !== 'all') {
+      base = base.filter((f) => getItemDietaryLabels(f).includes(dietaryFilter));
+    }
 
     if (menuSalesSort === 'highest') {
       return [...base].sort(
@@ -224,7 +265,7 @@ export function RestaurantDashboardView() {
       );
     }
     return base;
-  }, [restMenu, menuFilter, menuSalesSort, bestsellerRankMap, unitsSoldMap]);
+  }, [restMenu, menuFilter, dietaryFilter, menuSalesSort, bestsellerRankMap, unitsSoldMap]);
   const restCategories = categories.filter((c) => c.restaurantId === restId);
   const restInventory = inventory.filter((i) => i.restaurantId === restId);
   const lowStockItems = restInventory.filter((i) => i.status === 'low_stock');
@@ -327,12 +368,31 @@ export function RestaurantDashboardView() {
       price: item.price,
       categoryId: item.categoryId,
       isVeg: item.isVeg,
+      dietaryLabels: getItemDietaryLabels(item),
       isAvailable: false,
       preparationTime: item.preparationTime,
       image: item.image,
       customizations: clonedCustomizations,
     });
     setItemModalOpen(true);
+  };
+
+  const toggleFormDietaryLabel = (label: DietaryLabel) => {
+    const current = itemForm.dietaryLabels;
+    const next = current.includes(label)
+      ? current.filter((l) => l !== label)
+      : [...current, label];
+    const conflictError = validateDietaryLabels(next);
+    if (conflictError) {
+      toast.error(conflictError);
+      return;
+    }
+    const derivedVeg = next.includes('Non-Vegetarian')
+      ? false
+      : next.some((l) => ['Vegetarian', 'Vegan', 'Jain Food'].includes(l))
+      ? true
+      : itemForm.isVeg;
+    setItemForm({ ...itemForm, dietaryLabels: next, isVeg: derivedVeg });
   };
 
   const handleSaveMenuItem = () => {
@@ -349,6 +409,11 @@ export function RestaurantDashboardView() {
     const numericPrep = Number(itemForm.preparationTime);
     if (!Number.isFinite(numericPrep) || numericPrep < 1) {
       toast.error('Preparation time must be at least 1 minute.');
+      return;
+    }
+    const dietaryError = validateDietaryLabels(itemForm.dietaryLabels);
+    if (dietaryError) {
+      toast.error(dietaryError);
       return;
     }
     if (editingItem) {
@@ -368,6 +433,7 @@ export function RestaurantDashboardView() {
         price: numericPrice,
         image: itemForm.image.trim() || 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
         isVeg: itemForm.isVeg,
+        dietaryLabels: itemForm.dietaryLabels,
         isAvailable: itemForm.isAvailable,
         preparationTime: numericPrep,
         customizations: itemForm.customizations,
@@ -599,6 +665,19 @@ export function RestaurantDashboardView() {
                 <option value="highest">Highest Sales</option>
                 <option value="lowest">Lowest Sales</option>
               </select>
+              <select
+                value={dietaryFilter}
+                onChange={(e) => setDietaryFilter(e.target.value as typeof dietaryFilter)}
+                aria-label="Filter by dietary label"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="all">All Dietary Labels</option>
+                {DIETARY_LABELS.map((label) => (
+                  <option key={label} value={label}>
+                    {label}
+                  </option>
+                ))}
+              </select>
               {restMenu.length > 0 && (
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                   <input
@@ -637,6 +716,7 @@ export function RestaurantDashboardView() {
                     price: 299,
                     categoryId: restCategories[0]?.id ?? 'cat-1',
                     isVeg: true,
+                    dietaryLabels: ['Vegetarian'],
                     isAvailable: true,
                     preparationTime: 15,
                     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
@@ -725,6 +805,16 @@ export function RestaurantDashboardView() {
                           {formatCurrency(item.price)} • {item.preparationTime} mins prep •{' '}
                           <span className="font-semibold text-slate-700 dark:text-slate-300">{unitsSold} sold</span>
                         </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {getItemDietaryLabels(item).map((label) => (
+                            <span
+                              key={label}
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${DIETARY_BADGE_STYLES[label]}`}
+                            >
+                              {label}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -777,6 +867,7 @@ export function RestaurantDashboardView() {
                             price: item.price,
                             categoryId: item.categoryId,
                             isVeg: item.isVeg,
+                            dietaryLabels: getItemDietaryLabels(item),
                             isAvailable: item.isAvailable,
                             preparationTime: item.preparationTime,
                             image: item.image,
@@ -1408,7 +1499,19 @@ export function RestaurantDashboardView() {
               <input
                 type="checkbox"
                 checked={itemForm.isVeg}
-                onChange={(e) => setItemForm({ ...itemForm, isVeg: e.target.checked })}
+                onChange={(e) => {
+                  const veg = e.target.checked;
+                  const filtered = itemForm.dietaryLabels.filter(
+                    (l) => l !== 'Vegetarian' && l !== 'Non-Vegetarian'
+                  );
+                  const nextLabels: DietaryLabel[] = [veg ? 'Vegetarian' : 'Non-Vegetarian', ...filtered];
+                  const err = validateDietaryLabels(nextLabels);
+                  if (err) {
+                    toast.error(err);
+                    return;
+                  }
+                  setItemForm({ ...itemForm, isVeg: veg, dietaryLabels: nextLabels });
+                }}
                 className="accent-[#16A34A]"
               />
               Pure Vegetarian Dish
@@ -1422,6 +1525,33 @@ export function RestaurantDashboardView() {
               />
               Available Now
             </label>
+          </div>
+          <div className="rounded-xl border border-orange-100 bg-orange-50/40 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Declared Dietary Labels
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {DIETARY_LABELS.map((label) => {
+                const active = itemForm.dietaryLabels.includes(label);
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => toggleFormDietaryLabel(label)}
+                    className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${
+                      active
+                        ? `${DIETARY_BADGE_STYLES[label]} ring-2 ring-[#F97316]/40`
+                        : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] text-slate-500">
+              Restaurant-declared dietary info only — not a verified allergen safety guarantee.
+            </p>
           </div>
           {itemForm.customizations.length > 0 && (
             <p className="rounded-xl bg-orange-50/70 px-3 py-2 text-xs font-medium text-[#F97316] dark:bg-orange-500/10">

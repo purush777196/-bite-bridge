@@ -111,6 +111,15 @@ export interface AvailabilitySchedule {
   endTime: string;
 }
 
+export type DietaryLabel =
+  | 'Vegetarian'
+  | 'Non-Vegetarian'
+  | 'Vegan'
+  | 'Eggless'
+  | 'Gluten-Free'
+  | 'Dairy-Free'
+  | 'Jain Food';
+
 export interface FoodItem {
   id: string;
   restaurantId: string;
@@ -122,6 +131,7 @@ export interface FoodItem {
   image: string;
   images?: string[];
   isVeg: boolean;
+  dietaryLabels?: DietaryLabel[];
   isAvailable: boolean;
   isFeatured?: boolean;
   featuredPriority?: number;

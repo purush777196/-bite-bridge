@@ -38,6 +38,7 @@ import type {
   Review,
   SelectedCustomization,
   Settlement,
+  SpecialMenu,
   SupportTicket,
   TicketPriority,
   TicketStatus,
@@ -103,6 +104,7 @@ interface PlatformState {
   categories: FoodCategory[];
   foodItems: FoodItem[];
   comboMeals: ComboMeal[];
+  specialMenus: SpecialMenu[];
   orders: Order[];
   kitchenOrders: KitchenOrder[];
   deliveries: Delivery[];
@@ -181,6 +183,10 @@ interface PlatformState {
   updateComboMeal: (id: string, patch: Partial<Omit<ComboMeal, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>) => ActionResult;
   deleteComboMeal: (id: string) => void;
   toggleComboMealStatus: (id: string) => ActionResult;
+  addSpecialMenu: (menu: Omit<SpecialMenu, 'id' | 'createdAt' | 'updatedAt'>) => ActionResult<SpecialMenu>;
+  updateSpecialMenu: (id: string, patch: Partial<Omit<SpecialMenu, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>) => ActionResult;
+  deleteSpecialMenu: (id: string) => void;
+  toggleSpecialMenuEnabled: (id: string) => ActionResult;
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
@@ -256,6 +262,36 @@ const initialData = () => ({
       updatedAt: '2026-12-10T10:00:00.000Z',
     },
   ] as ComboMeal[],
+  specialMenus: [
+    {
+      id: 'smenu-1',
+      restaurantId: 'rest-1',
+      name: 'Morning Breakfast Express',
+      menuType: 'Breakfast',
+      description: 'Quick morning favourites and fresh chai combos.',
+      foodItemIds: ['food-1', 'food-2'],
+      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      startTime: '07:00',
+      endTime: '11:30',
+      isEnabled: true,
+      createdAt: '2026-12-01T07:00:00.000Z',
+      updatedAt: '2026-12-10T07:00:00.000Z',
+    },
+    {
+      id: 'smenu-2',
+      restaurantId: 'rest-1',
+      name: 'Late Night Midnight Cravings',
+      menuType: 'Dinner',
+      description: 'Overnight curated dinner & supper menu.',
+      foodItemIds: ['food-1', 'food-2'],
+      days: ['Fri', 'Sat', 'Sun'],
+      startTime: '22:00',
+      endTime: '02:00',
+      isEnabled: true,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ] as SpecialMenu[],
   orders: MOCK_ORDERS,
   kitchenOrders: MOCK_KITCHEN_ORDERS,
   deliveries: MOCK_DELIVERIES,
@@ -987,6 +1023,15 @@ export const usePlatformStore = create<PlatformState>()(
                 }
               : c
           ),
+          specialMenus: state.specialMenus.map((m) =>
+            m.foodItemIds.includes(id)
+              ? {
+                  ...m,
+                  foodItemIds: m.foodItemIds.filter((fid) => fid !== id),
+                  updatedAt: nowIso,
+                }
+              : m
+          ),
         }));
       },
 
@@ -1144,6 +1189,89 @@ export const usePlatformStore = create<PlatformState>()(
         return {
           ok: true,
           message: `Combo "${combo.name}" marked ${nextStatus}.`,
+        };
+      },
+
+      addSpecialMenu: (menu) => {
+        const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (!menu.name.trim()) {
+          return { ok: false, message: 'Special menu name is required.' };
+        }
+        if (menu.foodItemIds.length === 0) {
+          return { ok: false, message: 'Select at least 1 menu item for the special menu.' };
+        }
+        if (menu.days.length === 0) {
+          return { ok: false, message: 'Select at least 1 applicable weekday.' };
+        }
+        if (!timeRe.test(menu.startTime) || !timeRe.test(menu.endTime)) {
+          return { ok: false, message: 'Enter valid start and end times (HH:mm).' };
+        }
+        if (menu.startTime === menu.endTime) {
+          return { ok: false, message: 'Start time and end time cannot be identical.' };
+        }
+        const now = new Date().toISOString();
+        const created: SpecialMenu = {
+          ...menu,
+          name: menu.name.trim(),
+          description: menu.description?.trim() || undefined,
+          id: generateId('smenu-'),
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({ specialMenus: [created, ...state.specialMenus] }));
+        return { ok: true, message: `Created special menu "${created.name}"!`, data: created };
+      },
+
+      updateSpecialMenu: (id, patch) => {
+        const existing = get().specialMenus.find((m) => m.id === id);
+        if (!existing) return { ok: false, message: 'Special menu not found.' };
+        const merged: SpecialMenu = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+        const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (!merged.name.trim()) {
+          return { ok: false, message: 'Special menu name is required.' };
+        }
+        if (merged.foodItemIds.length === 0) {
+          return { ok: false, message: 'Select at least 1 menu item for the special menu.' };
+        }
+        if (merged.days.length === 0) {
+          return { ok: false, message: 'Select at least 1 applicable weekday.' };
+        }
+        if (!timeRe.test(merged.startTime) || !timeRe.test(merged.endTime)) {
+          return { ok: false, message: 'Enter valid start and end times (HH:mm).' };
+        }
+        if (merged.startTime === merged.endTime) {
+          return { ok: false, message: 'Start time and end time cannot be identical.' };
+        }
+        set((state) => ({
+          specialMenus: state.specialMenus.map((m) =>
+            m.id === id
+              ? {
+                  ...merged,
+                  name: merged.name.trim(),
+                  description: merged.description?.trim() || undefined,
+                }
+              : m
+          ),
+        }));
+        return { ok: true, message: `Updated special menu "${merged.name.trim()}"!` };
+      },
+
+      deleteSpecialMenu: (id) => {
+        set((state) => ({ specialMenus: state.specialMenus.filter((m) => m.id !== id) }));
+      },
+
+      toggleSpecialMenuEnabled: (id) => {
+        const existing = get().specialMenus.find((m) => m.id === id);
+        if (!existing) return { ok: false, message: 'Special menu not found.' };
+        const nextEnabled = !existing.isEnabled;
+        set((state) => ({
+          specialMenus: state.specialMenus.map((m) =>
+            m.id === id ? { ...m, isEnabled: nextEnabled, updatedAt: new Date().toISOString() } : m
+          ),
+        }));
+        return {
+          ok: true,
+          message: `Special menu "${existing.name}" ${nextEnabled ? 'enabled' : 'disabled'}.`,
         };
       },
 

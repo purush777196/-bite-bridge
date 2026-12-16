@@ -197,6 +197,28 @@ export interface ComboMeal {
   updatedAt: string;
 }
 
+export type SpecialMenuType =
+  | 'Breakfast'
+  | 'Lunch'
+  | 'Evening Snacks'
+  | 'Dinner'
+  | 'Custom';
+
+export interface SpecialMenu {
+  id: string;
+  restaurantId: string;
+  name: string;
+  menuType: SpecialMenuType;
+  description?: string;
+  foodItemIds: string[];
+  days: Weekday[];
+  startTime: string;
+  endTime: string;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CartItem {
   id: string;
   foodItem: FoodItem;

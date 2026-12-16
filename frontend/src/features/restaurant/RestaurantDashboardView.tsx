@@ -39,6 +39,7 @@ import { BulkPriceUpdateModal } from './BulkPriceUpdateModal';
 import { ManageAddonsModal } from './ManageAddonsModal';
 import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementSection';
 import { ComboMealsSection } from './ComboMealsSection';
+import { SpecialMenusSection } from './SpecialMenusSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type {
@@ -1103,6 +1104,7 @@ export function RestaurantDashboardView() {
           )}
 
           <ComboMealsSection restaurantId={restId} menuItems={restMenu} />
+          <SpecialMenusSection restaurantId={restId} menuItems={restMenu} />
         </div>
       )}
 

@@ -422,24 +422,31 @@ export function DeliveryPartnerDashboardView() {
 
       {activeTab === 'history' && (
         <div className="space-y-3">
-          {completedDeliveries.map((d) => (
-            <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-[#16A34A]" />
-                  <span className="font-heading text-sm font-bold">{d.orderNumber}</span>
-                  <StatusBadge status={d.status} />
+          {completedDeliveries.length === 0 ? (
+            <EmptyState
+              title="No completed deliveries yet"
+              description="Completed trips will appear here once you finish a delivery."
+            />
+          ) : (
+            completedDeliveries.map((d) => (
+              <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#16A34A]" />
+                    <span className="font-heading text-sm font-bold">{d.orderNumber}</span>
+                    <StatusBadge status={d.status} />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {d.restaurantAddress.label} → {d.customerAddress.label} • {formatDateTime(d.deliveredAt ?? d.updatedAt)}
+                  </p>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {d.restaurantAddress.label} → {d.customerAddress.label} • {formatDateTime(d.deliveredAt ?? d.updatedAt)}
-                </p>
+                <div className="text-right">
+                  <p className="font-heading text-base font-bold text-[#16A34A]">{formatCurrency(d.earnings + (d.tip ?? 0))}</p>
+                  {d.tip ? <p className="text-[11px] text-amber-600">Includes ₹{d.tip} tip</p> : null}
+                </div>
               </div>
-              <div className="text-right">
-                <p className="font-heading text-base font-bold text-[#16A34A]">{formatCurrency(d.earnings + (d.tip ?? 0))}</p>
-                {d.tip ? <p className="text-[11px] text-amber-600">Includes ₹{d.tip} tip</p> : null}
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
 

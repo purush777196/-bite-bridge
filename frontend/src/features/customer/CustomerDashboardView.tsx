@@ -30,6 +30,7 @@ import { FoodItemModal } from '@/components/ui/FoodItemModal';
 import { Modal } from '@/components/ui/Modal';
 import { ReviewsAndLoyaltySection } from '@/features/customer/ReviewsAndLoyaltySection';
 import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
+import { RecentSearchBar } from '@/features/customer/RecentSearchBar';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { Address, FoodItem, PaymentMethod } from '@/types';
@@ -250,6 +251,11 @@ export function CustomerDashboardView() {
       {/* Discover & Menu */}
       {activeTab === 'discover' && (
         <div className="space-y-6">
+          <RecentSearchBar
+            userId={user?.id ?? 'user-customer-1'}
+            currentQuery={searchQuery}
+            onSelectQuery={setSearchQuery}
+          />
           <AiMealConcierge
             foodItems={foodItems}
             restaurants={restaurants}

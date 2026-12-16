@@ -743,9 +743,36 @@ export function AdminOverviewSection({
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 font-heading text-base font-bold">Order Status Distribution</h3>
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold">Order Status Distribution</h3>
+                <span className="text-xs font-semibold text-slate-500">
+                  Total: {filteredOrders.length} orders
+                </span>
+              </div>
               {orderStatusData.length > 0 ? (
-                <CategoryPieChart data={orderStatusData} />
+                <>
+                  <CategoryPieChart data={orderStatusData} />
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {orderStatusData.map((entry) => {
+                      const pct =
+                        filteredOrders.length > 0
+                          ? Math.round((entry.value / filteredOrders.length) * 100)
+                          : 0;
+                      return (
+                        <button
+                          key={entry.name}
+                          type="button"
+                          onClick={() => onNavigateTab('orders')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-[#F97316] hover:text-[#F97316] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <span>{entry.name}:</span>
+                          <span className="font-bold">{entry.value}</span>
+                          <span className="text-slate-400">({pct}%)</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               ) : (
                 <EmptyState
                   title="No order status data"

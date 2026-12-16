@@ -170,6 +170,8 @@ interface PlatformState {
   updateFoodItem: (id: string, patch: Partial<FoodItem>) => void;
   deleteFoodItem: (id: string) => void;
   toggleFoodAvailability: (id: string) => void;
+  toggleFoodFeatured: (id: string) => ActionResult;
+  updateFoodFeaturedPriority: (id: string, priority: number) => ActionResult;
   updateFoodAvailabilitySchedule: (id: string, schedule: AvailabilitySchedule | undefined) => void;
   bulkUpdateFoodPrices: (updates: { id: string; price: number }[]) => void;
   updateFoodCustomizations: (id: string, customizations: FoodCustomization[]) => void;
@@ -925,7 +927,14 @@ export const usePlatformStore = create<PlatformState>()(
       updateFoodItem: (id, patch) => {
         set((state) => ({
           foodItems: state.foodItems.map((f) =>
-            f.id === id ? { ...f, ...patch, updatedAt: new Date().toISOString() } : f
+            f.id === id
+              ? {
+                  ...f,
+                  ...patch,
+                  isFeatured: patch.isAvailable === false ? false : (patch.isFeatured ?? f.isFeatured),
+                  updatedAt: new Date().toISOString(),
+                }
+              : f
           ),
         }));
       },
@@ -936,10 +945,64 @@ export const usePlatformStore = create<PlatformState>()(
 
       toggleFoodAvailability: (id) => {
         set((state) => ({
+          foodItems: state.foodItems.map((f) => {
+            if (f.id !== id) return f;
+            const nextAvailable = !f.isAvailable;
+            return {
+              ...f,
+              isAvailable: nextAvailable,
+              isFeatured: nextAvailable ? f.isFeatured : false,
+              updatedAt: new Date().toISOString(),
+            };
+          }),
+        }));
+      },
+
+      toggleFoodFeatured: (id) => {
+        const item = get().foodItems.find((f) => f.id === id);
+        if (!item) return { ok: false, message: 'Menu item not found.' };
+        const nextFeatured = !item.isFeatured;
+        if (nextFeatured && !item.isAvailable) {
+          return {
+            ok: false,
+            message: `Cannot feature "${item.name}" while it is unavailable.`,
+          };
+        }
+        set((state) => ({
           foodItems: state.foodItems.map((f) =>
-            f.id === id ? { ...f, isAvailable: !f.isAvailable, updatedAt: new Date().toISOString() } : f
+            f.id === id
+              ? {
+                  ...f,
+                  isFeatured: nextFeatured,
+                  featuredPriority: nextFeatured ? f.featuredPriority ?? 1 : f.featuredPriority,
+                  updatedAt: new Date().toISOString(),
+                }
+              : f
           ),
         }));
+        return {
+          ok: true,
+          message: nextFeatured
+            ? `${item.name} marked as Featured!`
+            : `${item.name} removed from Featured items.`,
+        };
+      },
+
+      updateFoodFeaturedPriority: (id, priority) => {
+        if (!Number.isFinite(priority) || priority < 1 || priority > 99) {
+          return { ok: false, message: 'Display priority must be between 1 and 99.' };
+        }
+        const rounded = Math.round(priority);
+        const item = get().foodItems.find((f) => f.id === id);
+        if (!item) return { ok: false, message: 'Menu item not found.' };
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id
+              ? { ...f, featuredPriority: rounded, updatedAt: new Date().toISOString() }
+              : f
+          ),
+        }));
+        return { ok: true, message: `Updated ${item.name} featured priority to #${rounded}.` };
       },
 
       updateFoodAvailabilitySchedule: (id, schedule) => {

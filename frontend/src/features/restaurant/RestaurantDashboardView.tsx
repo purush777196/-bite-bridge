@@ -19,6 +19,7 @@ import {
   Plus,
   Settings,
   ShoppingBag,
+  Star,
   Tag,
   Trash2,
   Users,
@@ -68,6 +69,8 @@ export function RestaurantDashboardView() {
     updateFoodItem,
     deleteFoodItem,
     toggleFoodAvailability,
+    toggleFoodFeatured,
+    updateFoodFeaturedPriority,
     updateFoodAvailabilitySchedule,
     bulkUpdateFoodPrices,
     updateFoodCustomizations,
@@ -96,6 +99,7 @@ export function RestaurantDashboardView() {
   const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
   const [scheduleItemId, setScheduleItemId] = useState<string | null>(null);
   const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([]);
+  const [menuFilter, setMenuFilter] = useState<'all' | 'featured'>('all');
   const [bulkPriceModalOpen, setBulkPriceModalOpen] = useState(false);
   const [addonsItemId, setAddonsItemId] = useState<string | null>(null);
   const [itemForm, setItemForm] = useState({
@@ -151,6 +155,14 @@ export function RestaurantDashboardView() {
   }, [orderFilter, incomingOrders, activeOrders, completedOrders, cancelledOrders, restOrders]);
 
   const restMenu = foodItems.filter((f) => f.restaurantId === restId);
+  const featuredMenuCount = restMenu.filter((f) => f.isFeatured && f.isAvailable).length;
+  const visibleMenu = useMemo(() => {
+    const base = menuFilter === 'featured' ? restMenu.filter((f) => f.isFeatured && f.isAvailable) : restMenu;
+    if (menuFilter === 'featured') {
+      return [...base].sort((a, b) => (a.featuredPriority ?? 99) - (b.featuredPriority ?? 99));
+    }
+    return base;
+  }, [restMenu, menuFilter]);
   const restCategories = categories.filter((c) => c.restaurantId === restId);
   const restInventory = inventory.filter((i) => i.restaurantId === restId);
   const lowStockItems = restInventory.filter((i) => i.status === 'low_stock');
@@ -476,6 +488,26 @@ export function RestaurantDashboardView() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="font-heading text-lg font-bold">Menu Items ({restMenu.length})</h2>
+              <div className="inline-flex rounded-xl border border-orange-100 bg-white p-1 text-xs font-bold dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setMenuFilter('all')}
+                  className={`rounded-lg px-2.5 py-1 transition ${
+                    menuFilter === 'all' ? 'bg-[#F97316] text-white' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  All ({restMenu.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMenuFilter('featured')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                    menuFilter === 'featured' ? 'bg-[#FACC15] text-slate-900' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Star className="h-3 w-3 fill-current" /> Featured ({featuredMenuCount})
+                </button>
+              </div>
               {restMenu.length > 0 && (
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                   <input
@@ -528,10 +560,26 @@ export function RestaurantDashboardView() {
             </div>
           </div>
 
+          {visibleMenu.length === 0 ? (
+            <EmptyState
+              title="No featured dishes yet"
+              description="Click the Star icon on any in-stock dish to mark it as Featured."
+              action={
+                <button
+                  type="button"
+                  onClick={() => setMenuFilter('all')}
+                  className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+                >
+                  View All Dishes
+                </button>
+              }
+            />
+          ) : (
           <div className="grid gap-4 md:grid-cols-2">
-            {restMenu.map((item) => {
+            {visibleMenu.map((item) => {
               const schedule = item.availabilitySchedule;
               const isSelected = selectedMenuIds.includes(item.id);
+              const isFeaturedActive = Boolean(item.isFeatured && item.isAvailable);
               return (
                 <div
                   key={item.id}
@@ -555,14 +603,37 @@ export function RestaurantDashboardView() {
                         className="mt-1 h-4 w-4 cursor-pointer accent-[#F97316]"
                       />
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-[#16A34A]' : 'bg-rose-600'}`} />
                           <h3 className="font-heading text-sm font-bold">{item.name}</h3>
+                          {isFeaturedActive && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                              <Star className="h-3 w-3 fill-[#FACC15] text-[#FACC15]" /> Featured #{item.featuredPriority ?? 1}
+                            </span>
+                          )}
                         </div>
                         <p className="mt-1 text-xs text-slate-500">{formatCurrency(item.price)} • {item.preparationTime} mins prep</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = toggleFoodFeatured(item.id);
+                          if (res.ok) toast.success(res.message);
+                          else toast.error(res.message);
+                        }}
+                        aria-label={isFeaturedActive ? `Unfeature ${item.name}` : `Mark ${item.name} as Featured`}
+                        title={isFeaturedActive ? 'Unfeature Dish' : 'Mark as Featured'}
+                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+                          isFeaturedActive
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                            : 'border border-slate-200 text-slate-500 hover:border-amber-300 hover:text-amber-700 dark:border-slate-700'
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${isFeaturedActive ? 'fill-[#FACC15] text-[#FACC15]' : ''}`} />
+                        {isFeaturedActive ? 'Featured' : 'Feature'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -634,7 +705,25 @@ export function RestaurantDashboardView() {
                       <CalendarClock className="h-3.5 w-3.5 shrink-0" />
                       {formatAvailabilitySchedule(schedule)}
                     </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isFeaturedActive && (
+                          <label className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                            <span>Priority:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={99}
+                              value={item.featuredPriority ?? 1}
+                              onChange={(e) => {
+                                const res = updateFoodFeaturedPriority(item.id, Number(e.target.value));
+                                if (res.ok) toast.success(res.message);
+                                else toast.error(res.message);
+                              }}
+                              aria-label={`Featured priority for ${item.name}`}
+                              className="w-12 rounded border border-amber-200 bg-white px-1.5 py-0.5 text-center font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            />
+                          </label>
+                        )}
                         <button
                           type="button"
                           onClick={() => setAddonsItemId(item.id)}
@@ -668,6 +757,7 @@ export function RestaurantDashboardView() {
               );
             })}
           </div>
+          )}
         </div>
       )}
 

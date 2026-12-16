@@ -209,6 +209,38 @@ export function DeliveryManagerDashboardView() {
             </div>
           </div>
 
+          {/* Pending Assignment Queue */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+              Pending Assignment Queue ({unassignedDeliveries.length})
+            </h2>
+            {unassignedDeliveries.length === 0 ? (
+              <EmptyState
+                title="No pending deliveries"
+                description="All active deliveries currently have a rider assigned."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {unassignedDeliveries.map((d) => (
+                  <div
+                    key={d.id}
+                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {d.orderNumber}
+                      </span>
+                      <StatusBadge status={d.status} />
+                    </div>
+                    <p className="mt-1.5 truncate text-xs text-slate-600 dark:text-slate-300">
+                      {d.restaurantAddress.label} → {d.customerAddress.label}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <DataTable
             data={deliveries}
             columns={columns}

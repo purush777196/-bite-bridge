@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   CalendarClock,
   Check,
@@ -71,6 +72,7 @@ export function RestaurantDashboardView() {
     addCategory,
     deleteCategory,
     updateInventoryQuantity,
+    updateInventoryThreshold,
     addInventoryItem,
     addKitchenStaff,
     updateKitchenStaffStatus,
@@ -105,6 +107,7 @@ export function RestaurantDashboardView() {
 
   const [newCatName, setNewCatName] = useState('');
   const [newInv, setNewInv] = useState({ name: '', category: 'Spices', unit: 'kg', quantity: 10, minThreshold: 5 });
+  const [inventoryFilter, setInventoryFilter] = useState<'all' | 'alerts' | 'low_stock' | 'out_of_stock'>('all');
   const [newStaff, setNewStaff] = useState({ name: '', role: 'Line Cook' as const, shift: 'Morning' as const, phone: '9845000111' });
   const [replyMap, setReplyMap] = useState<Record<string, string>>({});
   const [newOffer, setNewOffer] = useState({ code: '', name: '', value: 15, minimumOrder: 299 });
@@ -145,6 +148,15 @@ export function RestaurantDashboardView() {
   const restMenu = foodItems.filter((f) => f.restaurantId === restId);
   const restCategories = categories.filter((c) => c.restaurantId === restId);
   const restInventory = inventory.filter((i) => i.restaurantId === restId);
+  const lowStockItems = restInventory.filter((i) => i.status === 'low_stock');
+  const outOfStockItems = restInventory.filter((i) => i.status === 'out_of_stock');
+  const alertInventoryItems = restInventory.filter((i) => i.status !== 'in_stock');
+  const visibleInventory = restInventory.filter((i) => {
+    if (inventoryFilter === 'alerts') return i.status !== 'in_stock';
+    if (inventoryFilter === 'low_stock') return i.status === 'low_stock';
+    if (inventoryFilter === 'out_of_stock') return i.status === 'out_of_stock';
+    return true;
+  });
   const restStaff = kitchenStaff.filter((s) => s.restaurantId === restId);
   const restReviews = reviews.filter((r) => r.restaurantId === restId);
 
@@ -280,15 +292,43 @@ export function RestaurantDashboardView() {
         </button>
       }
     >
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <KPICard title="Total Revenue" value={formatCurrency(totalRevenue)} trend={{ value: '+14.2% vs last wk', positive: true }} icon={<IndianRupee className="h-5 w-5" />} accent="orange" />
         <KPICard title="Incoming Orders" value={incomingOrders.length} subtitle="Needs confirmation" icon={<ShoppingBag className="h-5 w-5" />} accent="gold" />
         <KPICard title="Active in Kitchen" value={activeOrders.length} subtitle="Preparing / Ready / Dispatch" icon={<ChefHat className="h-5 w-5" />} accent="green" />
         <KPICard title="Menu Items" value={restMenu.length} subtitle={`${restMenu.filter((m) => m.isAvailable).length} available`} icon={<Utensils className="h-5 w-5" />} accent="navy" />
+        <KPICard title="Low-Stock Alerts" value={alertInventoryItems.length} subtitle={`${lowStockItems.length} low • ${outOfStockItems.length} out`} icon={<AlertTriangle className="h-5 w-5" />} accent="gold" />
       </div>
 
       {activeTab === 'overview' && (
         <div className="space-y-6">
+          {alertInventoryItems.length > 0 && (
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-5 dark:border-rose-900/40 dark:bg-rose-950/20">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                  <div>
+                    <h2 className="font-heading text-base font-bold text-rose-900 dark:text-rose-200">
+                      Restock Alert: {alertInventoryItems.length} Ingredient(s) Below Threshold
+                    </h2>
+                    <p className="text-xs text-rose-700 dark:text-rose-300">
+                      {alertInventoryItems.map((i) => `${i.name} (${i.quantity} ${i.unit})`).join(', ')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInventoryFilter('alerts');
+                    setActiveTab('inventory');
+                  }}
+                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+                >
+                  View Low-Stock Items
+                </button>
+              </div>
+            </div>
+          )}
           {incomingOrders.length > 0 && (
             <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-5 dark:border-amber-500/30 dark:bg-amber-500/10">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -569,7 +609,26 @@ export function RestaurantDashboardView() {
 
       {activeTab === 'inventory' && (
         <div className="space-y-5">
-          <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">
+          {alertInventoryItems.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs dark:border-amber-500/30 dark:bg-amber-500/10">
+              <div className="flex items-center gap-2.5 text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>
+                  <strong>Restock Alert:</strong> {lowStockItems.length} low-stock and {outOfStockItems.length} out-of-stock item(s):{' '}
+                  {alertInventoryItems.map((i) => i.name).join(', ')}.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInventoryFilter(inventoryFilter === 'alerts' ? 'all' : 'alerts')}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 font-bold text-white hover:bg-amber-700"
+              >
+                {inventoryFilter === 'alerts' ? 'Show All' : 'Filter Alerts'}
+              </button>
+            </div>
+          )}
+
+          <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-6 dark:border-slate-800 dark:bg-slate-900">
             <input
               placeholder="Ingredient name"
               value={newInv.name}
@@ -584,9 +643,18 @@ export function RestaurantDashboardView() {
             />
             <input
               type="number"
+              min={0}
               placeholder="Qty"
               value={newInv.quantity}
-              onChange={(e) => setNewInv({ ...newInv, quantity: Number(e.target.value) })}
+              onChange={(e) => setNewInv({ ...newInv, quantity: Math.max(0, Number(e.target.value)) })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              type="number"
+              min={0}
+              placeholder="Min Threshold"
+              value={newInv.minThreshold}
+              onChange={(e) => setNewInv({ ...newInv, minThreshold: Math.max(0, Number(e.target.value)) })}
               className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
             />
             <input
@@ -609,38 +677,120 @@ export function RestaurantDashboardView() {
             </button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {restInventory.map((inv) => (
-              <div key={inv.id} className="rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="font-heading text-sm font-bold">{inv.name}</h3>
-                    <p className="text-xs text-slate-500">{inv.category} • Min {inv.minThreshold} {inv.unit}</p>
-                  </div>
-                  <StatusBadge status={inv.status} />
-                </div>
-                <div className="mt-4 flex items-center justify-between">
-                  <span className="font-heading text-lg font-bold">{inv.quantity} {inv.unit}</span>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => updateInventoryQuantity(inv.id, -2)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold dark:border-slate-700"
-                    >
-                      -2
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateInventoryQuantity(inv.id, 5)}
-                      className="rounded-lg bg-[#16A34A] px-2.5 py-1 text-xs font-bold text-white"
-                    >
-                      +5 Restock
-                    </button>
-                  </div>
-                </div>
-              </div>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'all', label: `All (${restInventory.length})` },
+              { id: 'alerts', label: `Low & Out (${alertInventoryItems.length})` },
+              { id: 'low_stock', label: `Low Stock (${lowStockItems.length})` },
+              { id: 'out_of_stock', label: `Out of Stock (${outOfStockItems.length})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setInventoryFilter(f.id as typeof inventoryFilter)}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                  inventoryFilter === f.id
+                    ? 'bg-[#F97316] text-white'
+                    : 'border border-orange-100 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
+                }`}
+              >
+                {f.label}
+              </button>
             ))}
           </div>
+
+          {visibleInventory.length === 0 ? (
+            <EmptyState
+              title="No matching inventory items"
+              description="All items in this filter look healthy."
+              action={
+                <button
+                  type="button"
+                  onClick={() => setInventoryFilter('all')}
+                  className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+                >
+                  Show All Inventory
+                </button>
+              }
+            />
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleInventory.map((inv) => {
+                const cardStyle =
+                  inv.status === 'out_of_stock'
+                    ? 'border-rose-300 bg-rose-50/40 dark:border-rose-900/50 dark:bg-rose-950/20'
+                    : inv.status === 'low_stock'
+                    ? 'border-amber-300 bg-amber-50/40 dark:border-amber-500/40 dark:bg-amber-500/10'
+                    : 'border-orange-100 bg-white dark:border-slate-800 dark:bg-slate-900';
+                return (
+                  <div key={inv.id} className={`rounded-2xl border p-4 transition ${cardStyle}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-heading text-sm font-bold">{inv.name}</h3>
+                        <p className="text-xs text-slate-500">{inv.category} • Min {inv.minThreshold} {inv.unit}</p>
+                      </div>
+                      <StatusBadge
+                        status={inv.status}
+                        label={
+                          inv.status === 'in_stock'
+                            ? 'In Stock'
+                            : inv.status === 'low_stock'
+                            ? 'Low Stock'
+                            : 'Out of Stock'
+                        }
+                      />
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 text-xs">
+                      <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                        <span>Min Threshold:</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={inv.minThreshold}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            updateInventoryThreshold(inv.id, val);
+                          }}
+                          aria-label={`Minimum threshold for ${inv.name}`}
+                          className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                        />
+                        <span>{inv.unit}</span>
+                      </label>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between">
+                      <span className="font-heading text-lg font-bold">{inv.quantity} {inv.unit}</span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextQty = Math.max(0, inv.quantity - 2);
+                            updateInventoryQuantity(inv.id, -2);
+                            if (nextQty === 0) toast.error(`${inv.name} is now Out of Stock!`);
+                            else if (nextQty <= inv.minThreshold) toast.warning(`Restock Alert: ${inv.name} fell below minimum threshold (${inv.minThreshold} ${inv.unit}).`);
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold dark:border-slate-700 dark:bg-slate-800"
+                        >
+                          -2
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateInventoryQuantity(inv.id, 5);
+                            toast.success(`Restocked ${inv.name} (+5 ${inv.unit})`);
+                          }}
+                          className="rounded-lg bg-[#16A34A] px-2.5 py-1 text-xs font-bold text-white"
+                        >
+                          +5 Restock
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

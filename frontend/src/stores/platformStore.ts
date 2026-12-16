@@ -171,6 +171,7 @@ interface PlatformState {
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
+  updateInventoryThreshold: (id: string, minThreshold: number) => void;
   addInventoryItem: (item: Omit<InventoryItem, 'id' | 'lastRestocked' | 'status'>) => void;
   addKitchenStaff: (staff: Omit<KitchenStaffMember, 'id' | 'ordersPrepared' | 'avgPrepTime'>) => void;
   updateKitchenStaffStatus: (id: string, status: KitchenStaffMember['status']) => void;
@@ -839,6 +840,18 @@ export const usePlatformStore = create<PlatformState>()(
               status,
               lastRestocked: delta > 0 ? new Date().toISOString().slice(0, 10) : inv.lastRestocked,
             };
+          }),
+        }));
+      },
+
+      updateInventoryThreshold: (id, minThreshold) => {
+        const safeThreshold = Math.max(0, Math.round(minThreshold));
+        set((state) => ({
+          inventory: state.inventory.map((inv) => {
+            if (inv.id !== id) return inv;
+            const status: InventoryItem['status'] =
+              inv.quantity === 0 ? 'out_of_stock' : inv.quantity <= safeThreshold ? 'low_stock' : 'in_stock';
+            return { ...inv, minThreshold: safeThreshold, status };
           }),
         }));
       },

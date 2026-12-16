@@ -162,6 +162,7 @@ interface PlatformState {
   restaurantRejectOrder: (orderId: string, actorId: string, reason?: string) => ActionResult;
   kitchenUpdateOrderStatus: (kitchenOrderId: string, nextStatus: KitchenOrderStatus, actorId: string) => ActionResult;
   updateKitchenOrderPrepTime: (kitchenOrderId: string, minutes: number) => ActionResult;
+  updateKitchenOrderPriority: (kitchenOrderId: string, priority: KitchenOrder['priority']) => ActionResult;
   updateFoodPreparationTime: (foodItemId: string, minutes: number) => ActionResult;
   addFoodItem: (item: Omit<FoodItem, 'id' | 'rating' | 'reviewCount' | 'orderCount' | 'createdAt' | 'updatedAt'>) => FoodItem;
   updateFoodItem: (id: string, patch: Partial<FoodItem>) => void;
@@ -778,6 +779,31 @@ export const usePlatformStore = create<PlatformState>()(
           ),
         }));
         return { ok: true, message: `Updated ${ko.orderNumber} prep time to ${rounded} mins.` };
+      },
+
+      updateKitchenOrderPriority: (kitchenOrderId, priority) => {
+        const ko = get().kitchenOrders.find((k) => k.id === kitchenOrderId);
+        if (!ko) return { ok: false, message: 'Kitchen ticket not found.' };
+        const linkedOrder = get().orders.find((o) => o.id === ko.orderId);
+        if (
+          ko.status === 'completed' ||
+          linkedOrder?.status === 'cancelled' ||
+          linkedOrder?.status === 'refunded'
+        ) {
+          return {
+            ok: false,
+            message: 'Cannot change priority for completed or cancelled orders.',
+          };
+        }
+        set((state) => ({
+          kitchenOrders: state.kitchenOrders.map((k) =>
+            k.id === kitchenOrderId ? { ...k, priority } : k
+          ),
+        }));
+        return {
+          ok: true,
+          message: `Order ${ko.orderNumber} priority set to ${priority.toUpperCase()}.`,
+        };
       },
 
       updateFoodPreparationTime: (foodItemId, minutes) => {

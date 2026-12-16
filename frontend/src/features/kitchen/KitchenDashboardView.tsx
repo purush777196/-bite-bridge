@@ -36,15 +36,18 @@ export function KitchenDashboardView() {
   const { user } = useAuthStore();
   const {
     kitchenOrders,
+    orders,
     foodItems,
     inventory,
     kitchenUpdateOrderStatus,
     updateKitchenOrderPrepTime,
+    updateKitchenOrderPriority,
     updateFoodPreparationTime,
     updateInventoryQuantity,
   } = usePlatformStore();
 
   const [activeTab, setActiveTab] = useState('board');
+  const [priorityFilter, setPriorityFilter] = useState<'all' | KitchenOrder['priority']>('all');
   const [tick, setTick] = useState(() => Date.now());
   const [editingOrderPrep, setEditingOrderPrep] = useState<{ id: string; value: string } | null>(null);
   const [foodPrepDrafts, setFoodPrepDrafts] = useState<Record<string, string>>({});
@@ -92,6 +95,29 @@ export function KitchenDashboardView() {
   const completed = kitchenOrders.filter((k) => k.status === 'completed');
 
   const delayedOrders = preparing.filter((k) => getTicketTiming(k).isExceeded);
+  const activeTickets = kitchenOrders.filter((k) => k.status !== 'completed');
+  const urgentCount = activeTickets.filter((k) => k.priority === 'urgent').length;
+
+  const PRIORITY_WEIGHT: Record<KitchenOrder['priority'], number> = {
+    urgent: 0,
+    high: 1,
+    normal: 2,
+  };
+
+  const getTicketTimestamp = (ticket: KitchenOrder): number => {
+    const linked = orders.find((o) => o.id === ticket.orderId);
+    const iso = linked?.createdAt ?? ticket.startedAt ?? ticket.estimatedReadyTime;
+    return iso ? new Date(iso).getTime() : 0;
+  };
+
+  const isPriorityLocked = (ticket: KitchenOrder): boolean => {
+    const linked = orders.find((o) => o.id === ticket.orderId);
+    return (
+      ticket.status === 'completed' ||
+      linked?.status === 'cancelled' ||
+      linked?.status === 'refunded'
+    );
+  };
 
   const navItems: SidebarNavItem[] = [
     { id: 'board', label: 'Kanban Order Board', icon: <Kanban className="h-4 w-4" />, badge: pending.length + preparing.length },
@@ -146,9 +172,10 @@ export function KitchenDashboardView() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
     >
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <KPICard title="New Queue" value={pending.length} subtitle="Ready to fire" icon={<Clock className="h-5 w-5" />} accent="gold" />
         <KPICard title="Cooking Now" value={preparing.length} subtitle={`${delayedOrders.length} exceeding est.`} icon={<Flame className="h-5 w-5" />} accent="orange" />
+        <KPICard title="Urgent Orders" value={urgentCount} subtitle="Highest prep priority" icon={<AlertTriangle className="h-5 w-5" />} accent="orange" />
         <KPICard title="Ready for Rider" value={ready.length} subtitle="Awaiting pickup" icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
         <KPICard title="Avg Prep Time" value="15.4 min" subtitle="Range: 1–180 min" icon={<ChefHat className="h-5 w-5" />} accent="navy" />
       </div>
@@ -163,10 +190,44 @@ export function KitchenDashboardView() {
       )}
 
       {activeTab === 'board' && (
-        <div className="grid gap-4 lg:grid-cols-4">
-          {columns.map((col) => {
-            const items = kitchenOrders.filter((k) => k.status === col.key);
-            return (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Priority Filter:</span>
+              {([
+                { id: 'all', label: `All (${kitchenOrders.length})` },
+                { id: 'urgent', label: `Urgent (${kitchenOrders.filter((k) => k.priority === 'urgent').length})` },
+                { id: 'high', label: `High (${kitchenOrders.filter((k) => k.priority === 'high').length})` },
+                { id: 'normal', label: `Normal (${kitchenOrders.filter((k) => k.priority === 'normal').length})` },
+              ] as const).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setPriorityFilter(f.id)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    priorityFilter === f.id
+                      ? 'bg-[#F97316] text-white'
+                      : 'bg-orange-50/70 text-slate-700 hover:bg-orange-100 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-slate-500">Sorted by Priority (Urgent → High → Normal), then Oldest First</span>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-4">
+            {columns.map((col) => {
+              const items = kitchenOrders
+                .filter((k) => k.status === col.key)
+                .filter((k) => priorityFilter === 'all' || k.priority === priorityFilter)
+                .sort((a, b) => {
+                  const pDiff = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority];
+                  if (pDiff !== 0) return pDiff;
+                  return getTicketTimestamp(a) - getTicketTimestamp(b);
+                });
+              return (
               <div key={col.key} className={`rounded-2xl border-t-4 ${col.accent} border border-orange-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900`}>
                 <div className="mb-4 flex items-center justify-between">
                   <h2 className="font-heading text-sm font-bold text-slate-900 dark:text-white">{col.title}</h2>
@@ -269,6 +330,29 @@ export function KitchenDashboardView() {
                             </div>
                           )}
 
+                          {!isPriorityLocked(ticket) && (
+                            <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-slate-500">Priority:</span>
+                              <select
+                                value={ticket.priority}
+                                onChange={(e) => {
+                                  const res = updateKitchenOrderPriority(
+                                    ticket.id,
+                                    e.target.value as KitchenOrder['priority']
+                                  );
+                                  if (res.ok) toast.success(res.message);
+                                  else toast.error(res.message);
+                                }}
+                                aria-label={`Priority for ${ticket.orderNumber}`}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold dark:border-slate-700 dark:bg-slate-900"
+                              >
+                                <option value="normal">Normal</option>
+                                <option value="high">High</option>
+                                <option value="urgent">Urgent</option>
+                              </select>
+                            </div>
+                          )}
+
                           <ul className="mt-2.5 space-y-1 text-xs text-slate-700 dark:text-slate-200">
                             {ticket.items.map((it) => (
                               <li key={it.id} className="font-medium">
@@ -300,6 +384,7 @@ export function KitchenDashboardView() {
               </div>
             );
           })}
+          </div>
         </div>
       )}
 

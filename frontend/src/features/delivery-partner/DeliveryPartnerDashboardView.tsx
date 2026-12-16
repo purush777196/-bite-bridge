@@ -27,8 +27,15 @@ import { OrdersBarChart } from '@/components/charts/Charts';
 import { DeliveryRequestCard } from './DeliveryRequestCard';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import type { DeliveryIssue } from '@/types';
+import type { Delivery, DeliveryIssue } from '@/types';
 import { formatCurrency, formatDateTime } from '@/utils';
+
+const DELIVERY_STEPS: { key: Delivery['status']; label: string }[] = [
+  { key: 'accepted', label: 'Accepted' },
+  { key: 'picked_up', label: 'Picked Up' },
+  { key: 'out_for_delivery', label: 'In Transit' },
+  { key: 'delivered', label: 'Delivered' },
+];
 
 const RIDER_EARNINGS_SERIES = [
   { label: 'Mon', orders: 620 },
@@ -273,6 +280,39 @@ export function DeliveryPartnerDashboardView() {
                         <p className="mt-1 font-semibold">{del.customerAddress.label}</p>
                         <p className="text-slate-500">{del.customerAddress.street}, {del.customerAddress.pincode}</p>
                       </div>
+                    </div>
+
+                    {/* Delivery Status Progress */}
+                    <div className="grid grid-cols-4 gap-2 pt-1">
+                      {DELIVERY_STEPS.map((step, idx) => {
+                        const currentIdx = DELIVERY_STEPS.findIndex((s) => s.key === del.status);
+                        const isCompleted = currentIdx > idx;
+                        const isCurrent = currentIdx === idx;
+                        return (
+                          <div key={step.key} className="space-y-1.5">
+                            <div
+                              className={`h-1.5 rounded-full transition ${
+                                isCompleted
+                                  ? 'bg-[#16A34A]'
+                                  : isCurrent
+                                    ? 'bg-[#F97316]'
+                                    : 'bg-slate-200 dark:bg-slate-700'
+                              }`}
+                            />
+                            <p
+                              className={`text-[11px] font-semibold ${
+                                isCompleted
+                                  ? 'text-[#16A34A]'
+                                  : isCurrent
+                                    ? 'text-[#F97316]'
+                                    : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {step.label}
+                            </p>
+                          </div>
+                        );
+                      })}
                     </div>
 
                     {/* Step Transitions */}

@@ -165,6 +165,7 @@ interface PlatformState {
   deleteFoodItem: (id: string) => void;
   toggleFoodAvailability: (id: string) => void;
   updateFoodAvailabilitySchedule: (id: string, schedule: AvailabilitySchedule | undefined) => void;
+  bulkUpdateFoodPrices: (updates: { id: string; price: number }[]) => void;
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
@@ -788,6 +789,21 @@ export const usePlatformStore = create<PlatformState>()(
         set((state) => ({
           foodItems: state.foodItems.map((f) =>
             f.id === id ? { ...f, availabilitySchedule: schedule, updatedAt: new Date().toISOString() } : f
+          ),
+        }));
+      },
+
+      bulkUpdateFoodPrices: (updates) => {
+        const priceMap = new Map(
+          updates
+            .filter((u) => Number.isFinite(u.price) && u.price > 0)
+            .map((u) => [u.id, Math.round(u.price * 100) / 100])
+        );
+        if (priceMap.size === 0) return;
+        const now = new Date().toISOString();
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            priceMap.has(f.id) ? { ...f, price: priceMap.get(f.id)!, updatedAt: now } : f
           ),
         }));
       },

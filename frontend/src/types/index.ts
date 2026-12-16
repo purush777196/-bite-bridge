@@ -219,6 +219,27 @@ export interface SpecialMenu {
   updatedAt: string;
 }
 
+export type HappyHourTargetType = 'items' | 'categories';
+export type HappyHourDiscountType = 'percentage' | 'fixed';
+export type HappyHourStatus = 'Active' | 'Upcoming' | 'Expired' | 'Disabled';
+
+export interface HappyHourDiscount {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description?: string;
+  targetType: HappyHourTargetType;
+  targetIds: string[];
+  discountType: HappyHourDiscountType;
+  discountValue: number;
+  days: Weekday[];
+  startTime: string;
+  endTime: string;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CartItem {
   id: string;
   foodItem: FoodItem;

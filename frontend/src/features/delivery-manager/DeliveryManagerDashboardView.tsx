@@ -453,9 +453,31 @@ export function DeliveryManagerDashboardView() {
       )}
 
       {activeTab === 'analytics' && (
-        <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-4 font-heading text-base font-bold">Average Delivery Time by Zone (Minutes)</h2>
-          <OrdersBarChart data={ZONE_CHART} color="#F97316" height={280} />
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Delivery Status Distribution</h2>
+            {deliveries.length === 0 ? (
+              <EmptyState
+                title="No delivery records"
+                description="Status distribution will appear once deliveries are recorded."
+              />
+            ) : (
+              <OrdersBarChart
+                data={[
+                  { label: 'Pending', orders: unassignedDeliveries.length },
+                  { label: 'In Transit', orders: activeDeliveries.length },
+                  { label: 'Delivered', orders: deliveries.filter((d) => d.status === 'delivered').length },
+                  { label: 'Failed', orders: deliveries.filter((d) => d.status === 'failed').length },
+                ]}
+                color="#F97316"
+                height={240}
+              />
+            )}
+          </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Average Delivery Time by Zone (Minutes)</h2>
+            <OrdersBarChart data={ZONE_CHART} color="#F97316" height={280} />
+          </div>
         </div>
       )}
 

@@ -21,6 +21,7 @@ import { DashboardLayout, type SidebarNavItem } from '@/components/layout/Dashbo
 import { KPICard } from '@/components/ui/States';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { OrdersBarChart, RevenueAreaChart } from '@/components/charts/Charts';
+import { AiMarketingCopyGenerator } from '@/features/marketing/AiMarketingCopyGenerator';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { CampaignType } from '@/types';
 import { formatCurrency } from '@/utils';
@@ -110,6 +111,18 @@ export function MarketingDashboardView() {
 
       {activeTab === 'campaigns' && (
         <div className="space-y-5">
+          <AiMarketingCopyGenerator
+            campaignType={newCamp.type}
+            onApplyToCampaign={(name, description) => {
+              setNewCamp((prev) => ({ ...prev, name, description }));
+              toast.success('Applied AI copy to campaign form!');
+            }}
+            onApplyToCoupon={(code, name) => {
+              setNewCoupon((prev) => ({ ...prev, code, name }));
+              setActiveTab('coupons');
+              toast.success('Applied AI coupon draft!');
+            }}
+          />
           <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">
             <input
               placeholder="Campaign Name"

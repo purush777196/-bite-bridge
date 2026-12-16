@@ -210,6 +210,7 @@ interface PlatformState {
   updateRefundStatus: (refundId: string, status: RefundStatus, actorId: string, rejectionReason?: string) => void;
   addTicket: (ticket: { customerId: string; customerName: string; customerEmail: string; type: SupportTicket['type']; priority: TicketPriority; subject: string; description: string; relatedOrderId?: string }) => SupportTicket;
   updateTicketStatus: (ticketId: string, status: TicketStatus, resolution?: string) => void;
+  escalateTicket: (ticketId: string, reason: string) => ActionResult;
   assignTicket: (ticketId: string, staffName: string) => void;
   addTicketMessage: (ticketId: string, message: { userId: string; userName: string; userRole: UserRole; message: string; isInternal?: boolean }) => void;
   addFAQ: (faq: Omit<FAQItem, 'id' | 'updatedAt'>) => void;
@@ -1540,6 +1541,38 @@ export const usePlatformStore = create<PlatformState>()(
               : t
           ),
         }));
+      },
+
+      escalateTicket: (ticketId, reason) => {
+        const trimmed = reason.trim();
+        if (!trimmed) {
+          return { ok: false, message: 'Escalation reason is required.' };
+        }
+        const existing = get().supportTickets.find((t) => t.id === ticketId);
+        if (!existing) {
+          return { ok: false, message: 'Ticket not found.' };
+        }
+        if (existing.isEscalated) {
+          return { ok: false, message: 'Ticket is already escalated.' };
+        }
+        if (existing.status === 'resolved' || existing.status === 'closed') {
+          return { ok: false, message: 'Resolved or closed tickets cannot be escalated.' };
+        }
+        const now = new Date().toISOString();
+        set((state) => ({
+          supportTickets: state.supportTickets.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  isEscalated: true,
+                  escalationReason: trimmed,
+                  escalatedAt: now,
+                  updatedAt: now,
+                }
+              : t
+          ),
+        }));
+        return { ok: true, message: `Ticket ${existing.ticketNumber} escalated.` };
       },
 
       assignTicket: (ticketId, staffName) => {

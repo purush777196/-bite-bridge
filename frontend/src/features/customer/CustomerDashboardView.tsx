@@ -30,9 +30,11 @@ import { FoodItemModal } from '@/components/ui/FoodItemModal';
 import { Modal } from '@/components/ui/Modal';
 import { ReviewsAndLoyaltySection } from '@/features/customer/ReviewsAndLoyaltySection';
 import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
+import { AllergenFilterBar } from '@/features/customer/AllergenFilterBar';
 import { DietaryPreferencesBar } from '@/features/customer/DietaryPreferencesBar';
 import { RecentSearchBar } from '@/features/customer/RecentSearchBar';
 import { TrendingFoodSection } from '@/features/customer/TrendingFoodSection';
+import { getAllergenDisclosure, matchesAllergenExclusion } from '@/lib/allergenFilters';
 import { matchesDietaryPreferences, type DietaryPreference } from '@/lib/dietaryPreferences';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
@@ -80,6 +82,8 @@ export function CustomerDashboardView() {
   const [maxPrice, setMaxPrice] = useState(600);
   const [minRating, setMinRating] = useState(0);
   const [dietaryPrefs, setDietaryPrefs] = useState<DietaryPreference[]>([]);
+  const [excludedAllergens, setExcludedAllergens] = useState<string[]>([]);
+  const [hideUnknownAllergens, setHideUnknownAllergens] = useState(false);
   const [apiCatalogCounts, setApiCatalogCounts] = useState<{ restaurants: number; items: number } | null>(null);
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
@@ -161,13 +165,14 @@ export function CustomerDashboardView() {
       if (f.price > maxPrice) return false;
       if (f.rating < minRating) return false;
       if (!matchesDietaryPreferences(f, dietaryPrefs, restaurants)) return false;
+      if (!matchesAllergenExclusion(f, excludedAllergens, hideUnknownAllergens)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return f.name.toLowerCase().includes(q) || f.description.toLowerCase().includes(q);
       }
       return true;
     });
-  }, [foodItems, selectedRestId, maxPrice, minRating, dietaryPrefs, restaurants, searchQuery]);
+  }, [foodItems, selectedRestId, maxPrice, minRating, dietaryPrefs, excludedAllergens, hideUnknownAllergens, restaurants, searchQuery]);
 
   // Cart Totals
   const cartSubtotal = cart.reduce((sum, item) => {
@@ -265,6 +270,12 @@ export function CustomerDashboardView() {
             userId={user?.id ?? 'user-customer-1'}
             selected={dietaryPrefs}
             onChange={setDietaryPrefs}
+          />
+          <AllergenFilterBar
+            excluded={excludedAllergens}
+            hideUnknown={hideUnknownAllergens}
+            onChangeExcluded={setExcludedAllergens}
+            onChangeHideUnknown={setHideUnknownAllergens}
           />
           <AiMealConcierge
             foodItems={foodItems}
@@ -403,6 +414,16 @@ export function CustomerDashboardView() {
                       <h3 className="mt-1 font-heading text-sm font-bold text-slate-900 dark:text-white">{item.name}</h3>
                       <p className="text-xs text-[#F97316]">{rest?.name}</p>
                       <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">{item.description}</p>
+                      {(() => {
+                        const disclosure = getAllergenDisclosure(item);
+                        return (
+                          <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                            {disclosure.status === 'declared'
+                              ? `Declared allergens: ${disclosure.allergens.join(', ')}`
+                              : 'Allergen info: Not declared (unverified)'}
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
                       <span className="font-heading text-base font-bold text-slate-900 dark:text-white">{formatCurrency(item.price)}</span>

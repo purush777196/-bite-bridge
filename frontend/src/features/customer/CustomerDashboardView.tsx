@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Award,
@@ -75,6 +75,7 @@ export function CustomerDashboardView() {
   const [selectedCuisine, setSelectedCuisine] = useState('All');
   const [maxPrice, setMaxPrice] = useState(600);
   const [minRating, setMinRating] = useState(0);
+  const [apiCatalogCounts, setApiCatalogCounts] = useState<{ restaurants: number; items: number } | null>(null);
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
 
@@ -110,6 +111,25 @@ export function CustomerDashboardView() {
   const activeOrders = myOrders.filter((o) => !['delivered', 'cancelled', 'refunded'].includes(o.status));
   const pastOrders = myOrders.filter((o) => ['delivered', 'cancelled', 'refunded'].includes(o.status));
   const myNotifs = notifications.filter((n) => n.userId === (user?.id ?? 'user-customer-1'));
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      cuisine: selectedCuisine,
+      maxPrice: String(maxPrice),
+      minRating: String(minRating),
+    });
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    if (selectedRestId) params.set('restaurantId', selectedRestId);
+
+    fetch(`/api/customer/catalog?${params.toString()}`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) setApiCatalogCounts({ restaurants: data.totalRestaurants, items: data.totalItems });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [selectedCuisine, maxPrice, minRating, searchQuery, selectedRestId]);
 
   const cuisines = useMemo(() => {
     const s = new Set<string>(['All']);
@@ -270,6 +290,11 @@ export function CustomerDashboardView() {
                 <option value={4.5}>4.5★+</option>
                 <option value={4.8}>4.8★+</option>
               </select>
+              {apiCatalogCounts && (
+                <span className="rounded-lg bg-orange-50 px-2 py-1 text-[11px] font-medium text-[#F97316] dark:bg-orange-500/15">
+                  {apiCatalogCounts.restaurants} kitchens • {apiCatalogCounts.items} dishes
+                </span>
+              )}
             </div>
           </div>
 

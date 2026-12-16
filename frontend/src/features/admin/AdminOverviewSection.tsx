@@ -554,6 +554,57 @@ export function AdminOverviewSection({
     };
   }, [filteredOrders, peakDayFilter]);
 
+  const deliveryPerformance = useMemo(() => {
+    const total = filteredOrders.length;
+    const completedOrders = filteredOrders.filter((o) => o.status === 'delivered');
+    const cancelled = filteredOrders.filter((o) => o.status === 'cancelled').length;
+    const pending = total - completedOrders.length - cancelled;
+
+    const durations: number[] = [];
+    let onTimeCount = 0;
+    let onTimeEligible = 0;
+
+    for (const o of completedOrders) {
+      if (o.actualDeliveryTime && o.createdAt) {
+        const start = new Date(o.createdAt).getTime();
+        const actual = new Date(o.actualDeliveryTime).getTime();
+        if (!Number.isNaN(start) && !Number.isNaN(actual) && actual >= start) {
+          durations.push(Math.round((actual - start) / 60000));
+        }
+        if (o.estimatedDeliveryTime) {
+          const est = new Date(o.estimatedDeliveryTime).getTime();
+          if (!Number.isNaN(est)) {
+            onTimeEligible += 1;
+            if (actual <= est) onTimeCount += 1;
+          }
+        }
+      }
+    }
+
+    const avgDurationMins =
+      durations.length > 0
+        ? Math.round(durations.reduce((s, d) => s + d, 0) / durations.length)
+        : null;
+    const onTimePct =
+      onTimeEligible > 0 ? Math.round((onTimeCount / onTimeEligible) * 100) : null;
+
+    const chartData = [
+      { name: 'Completed', value: completedOrders.length },
+      { name: 'Pending / Active', value: pending },
+      { name: 'Cancelled', value: cancelled },
+    ].filter((d) => d.value > 0);
+
+    return {
+      total,
+      completed: completedOrders.length,
+      pending,
+      cancelled,
+      avgDurationMins,
+      onTimePct,
+      chartData,
+    };
+  }, [filteredOrders]);
+
   const recentOrders = useMemo(
     () =>
       [...filteredOrders]
@@ -909,6 +960,60 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Delivery Performance Analytics Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Delivery Performance Analytics</h3>
+                <p className="text-xs text-slate-500">
+                  {deliveryPerformance.total} total deliveries for {DATE_RANGE_LABELS[dateRange].toLowerCase()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('partners')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+              >
+                View All <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {deliveryPerformance.total === 0 ? (
+              <EmptyState
+                title="No delivery data"
+                description="No delivery records match the selected date range."
+              />
+            ) : (
+              <div className="grid gap-6 lg:grid-cols-2">
+                <CategoryPieChart data={deliveryPerformance.chartData} />
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                    <p className="text-slate-500">Completed</p>
+                    <p className="mt-1 text-lg font-bold text-emerald-600">{deliveryPerformance.completed}</p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                    <p className="text-slate-500">Pending / Active</p>
+                    <p className="mt-1 text-lg font-bold text-amber-600">{deliveryPerformance.pending}</p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                    <p className="text-slate-500">Cancelled</p>
+                    <p className="mt-1 text-lg font-bold text-rose-600">{deliveryPerformance.cancelled}</p>
+                  </div>
+                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                    <p className="text-slate-500">On-Time / Avg Time</p>
+                    <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
+                      {deliveryPerformance.onTimePct !== null ? `${deliveryPerformance.onTimePct}%` : 'Unavailable'}
+                      {' • '}
+                      {deliveryPerformance.avgDurationMins !== null
+                        ? `${deliveryPerformance.avgDurationMins}m`
+                        : 'Unavailable'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Peak Ordering Hours Analytics Widget */}

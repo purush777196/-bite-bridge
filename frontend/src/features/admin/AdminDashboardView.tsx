@@ -24,12 +24,19 @@ import { DashboardLayout, type SidebarNavItem } from '@/components/layout/Dashbo
 import { KPICard } from '@/components/ui/States';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { DataTable, type Column } from '@/components/ui/DataTable';
+import { ConfirmDialog } from '@/components/ui/Modal';
 import { CategoryPieChart, RevenueAreaChart } from '@/components/charts/Charts';
+import { AdminOverviewSection } from '@/features/admin/AdminOverviewSection';
+import { AdminUsersSection } from '@/features/admin/AdminUsersSection';
+import { AdminApprovalsSection } from '@/features/admin/AdminApprovalsSection';
+import { AdminOperationsSection } from '@/features/admin/AdminOperationsSection';
+import { AdminQuickSearch } from '@/features/admin/AdminQuickSearch';
+import { AdminNotificationCenter } from '@/features/admin/AdminNotificationCenter';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
-import type { Order, Transaction, User } from '@/types';
-import { formatCurrency, formatDateTime } from '@/utils';
+import type { Order, Transaction, User, UserRole } from '@/types';
+import { formatCurrency, formatDate, formatDateTime } from '@/utils';
 
 const PLATFORM_SERIES = [
   { label: 'Jul', revenue: 320000 },
@@ -60,9 +67,23 @@ export function AdminDashboardView() {
   } = usePlatformStore();
 
   const [activeTab, setActiveTab] = useState('overview');
+  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'inactive'>('all');
+  const [pendingStatusUser, setPendingStatusUser] = useState<User | null>(null);
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
   const [settingsForm, setSettingsForm] = useState(settings);
+
+  const getUserAccountStatus = (u: User): 'active' | 'suspended' | 'inactive' =>
+    u.accountStatus ?? (u.isActive ? 'active' : 'suspended');
+
+  const activeUsersCount = users.filter((u) => getUserAccountStatus(u) === 'active').length;
+  const suspendedUsersCount = users.filter((u) => getUserAccountStatus(u) === 'suspended').length;
+  const filteredUsers = users.filter((u) => {
+    if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+    if (statusFilter !== 'all' && getUserAccountStatus(u) !== statusFilter) return false;
+    return true;
+  });
 
   const customers = users.filter((u) => u.role === 'customer');
   const staffUsers = users.filter((u) => !['customer', 'delivery-partner'].includes(u.role));
@@ -72,6 +93,7 @@ export function AdminDashboardView() {
 
   const navItems: SidebarNavItem[] = [
     { id: 'overview', label: 'Platform Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'users', label: 'User Management', icon: <Users className="h-4 w-4" />, badge: users.length },
     { id: 'customers', label: 'Customers', icon: <Users className="h-4 w-4" /> },
     { id: 'restaurants', label: 'Restaurants & Approvals', icon: <Store className="h-4 w-4" />, badge: pendingRestaurants.length },
     { id: 'partners', label: 'Partner Verification', icon: <Bike className="h-4 w-4" />, badge: unverifiedPartners.length },
@@ -91,28 +113,64 @@ export function AdminDashboardView() {
       header: 'User',
       render: (u) => (
         <div>
-          <p className="font-semibold text-slate-900 dark:text-white">{u.name}</p>
+          <p className="font-semibold text-slate-900 dark:text-white">
+            {u.name}
+            {u.id === user?.id && (
+              <span className="ml-2 rounded-md bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-[#F97316]">
+                You
+              </span>
+            )}
+          </p>
           <p className="text-xs text-slate-500">{u.email}</p>
         </div>
       ),
     },
     { key: 'role', header: 'Role', render: (u) => <span className="text-xs font-semibold">{ROLE_LABELS[u.role]}</span> },
-    { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.isActive ? 'active' : 'paused'} label={u.isActive ? 'Active' : 'Suspended'} /> },
+    {
+      key: 'createdAt',
+      header: 'Registered',
+      render: (u) => <span className="text-xs text-slate-500">{formatDate(u.createdAt)}</span>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (u) => {
+        const status = getUserAccountStatus(u);
+        return (
+          <StatusBadge
+            status={status}
+            label={status === 'active' ? 'Active' : status === 'suspended' ? 'Suspended' : 'Inactive'}
+          />
+        );
+      },
+    },
     {
       key: 'action',
       header: 'Control',
-      render: (u) => (
-        <button
-          type="button"
-          onClick={() => {
-            toggleUserActive(u.id, user?.id ?? 'user-admin-1');
-            toast.info(`${u.isActive ? 'Suspended' : 'Activated'} ${u.name}`);
-          }}
-          className={`rounded-lg px-3 py-1 text-xs font-bold text-white ${u.isActive ? 'bg-rose-600' : 'bg-[#16A34A]'}`}
-        >
-          {u.isActive ? 'Suspend' : 'Activate'}
-        </button>
-      ),
+      render: (u) => {
+        const isSelf = u.id === user?.id;
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              if (isSelf && u.isActive) {
+                toast.error('You cannot suspend your own administrator account.');
+                return;
+              }
+              setPendingStatusUser(u);
+            }}
+            className={`rounded-lg px-3 py-1 text-xs font-bold text-white transition ${
+              isSelf && u.isActive
+                ? 'cursor-not-allowed bg-slate-400'
+                : u.isActive
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : 'bg-[#16A34A] hover:bg-[#15803D]'
+            }`}
+          >
+            {u.isActive ? 'Suspend' : 'Reactivate'}
+          </button>
+        );
+      },
     },
   ];
 
@@ -139,6 +197,22 @@ export function AdminDashboardView() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
     >
+      <div className="mb-4 flex items-center justify-end gap-2">
+        <AdminQuickSearch
+          orders={orders}
+          users={users}
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          onNavigateTab={setActiveTab}
+        />
+        <AdminNotificationCenter
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          orders={orders}
+          supportTickets={supportTickets}
+          onNavigateTab={setActiveTab}
+        />
+      </div>
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <KPICard title="Customers" value={customers.length} subtitle="Active accounts" icon={<Users className="h-5 w-5" />} accent="navy" />
         <KPICard title="Restaurants" value={restaurants.length} subtitle={`${pendingRestaurants.length} pending KYC`} icon={<Store className="h-5 w-5" />} accent="orange" />
@@ -148,23 +222,29 @@ export function AdminDashboardView() {
       </div>
 
       {activeTab === 'overview' && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="mb-3 font-heading text-base font-bold">Platform GMV Growth (INR)</h2>
-            <RevenueAreaChart data={PLATFORM_SERIES} />
-          </div>
-          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="mb-3 font-heading text-base font-bold">Ecosystem Breakdown</h2>
-            <CategoryPieChart
-              data={[
-                { name: 'Customers', value: customers.length * 10 },
-                { name: 'Restaurants', value: restaurants.length * 10 },
-                { name: 'Delivery Fleet', value: deliveryPartners.length * 10 },
-                { name: 'Internal Ops', value: staffUsers.length * 5 },
-              ]}
-            />
-          </div>
-        </div>
+        <AdminOverviewSection
+          adminName={user?.name}
+          users={users}
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          orders={orders}
+          transactions={transactions}
+          auditLogs={auditLogs}
+          onNavigateTab={setActiveTab}
+        />
+      )}
+
+      {activeTab === 'users' && (
+        <AdminUsersSection
+          currentUserId={user?.id}
+          users={users}
+          orders={orders}
+          onToggleUserActive={(userId) => {
+            const res = toggleUserActive(userId, user?.id ?? 'user-admin-1');
+            if (res.ok) toast.success(res.message);
+            else toast.error(res.message);
+          }}
+        />
       )}
 
       {activeTab === 'customers' && (
@@ -177,77 +257,16 @@ export function AdminDashboardView() {
         />
       )}
 
-      {activeTab === 'restaurants' && (
-        <div className="space-y-4">
-          {restaurants.map((r) => (
-            <div key={r.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-heading text-base font-bold">{r.name}</h3>
-                  <StatusBadge status={r.isVerified ? 'approved' : 'pending'} label={r.isVerified ? 'Verified' : 'Pending Approval'} />
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {r.address.city} • {r.cuisine.join(', ')} • Commission {r.commissionRate}%
-                </p>
-              </div>
-              <div className="flex gap-2">
-                {!r.isVerified ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      verifyRestaurant(r.id, true, user?.id ?? 'user-admin-1');
-                      toast.success(`Approved ${r.name}!`);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#16A34A] px-3.5 py-2 text-xs font-bold text-white"
-                  >
-                    <Check className="h-3.5 w-3.5" /> Approve Partner
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      verifyRestaurant(r.id, false, user?.id ?? 'user-admin-1');
-                      toast.warning(`Revoked verification for ${r.name}`);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3.5 py-2 text-xs font-bold text-rose-600"
-                  >
-                    <X className="h-3.5 w-3.5" /> Suspend
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {activeTab === 'partners' && (
-        <div className="grid gap-4 md:grid-cols-3">
-          {deliveryPartners.map((p) => {
-            const pUser = users.find((u) => u.id === p.userId);
-            return (
-              <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="font-heading text-base font-bold">{pUser?.name ?? p.id}</h3>
-                    <p className="text-xs text-slate-500">{p.vehicleNumber} • {p.licenseNumber}</p>
-                  </div>
-                  <StatusBadge status={p.isVerified ? 'approved' : 'pending'} label={p.isVerified ? 'KYC Verified' : 'Pending KYC'} />
-                </div>
-                <p className="mt-3 text-xs text-slate-500">Documents submitted: {p.documents.length}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    verifyDeliveryPartner(p.id, !p.isVerified, user?.id ?? 'user-admin-1');
-                    toast.success(`Updated KYC status for ${pUser?.name ?? p.id}`);
-                  }}
-                  className={`mt-4 w-full rounded-xl py-2 text-xs font-bold text-white ${p.isVerified ? 'bg-slate-600' : 'bg-[#16A34A]'}`}
-                >
-                  {p.isVerified ? 'Revoke Verification' : 'Verify Documents & Approve'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+      {(activeTab === 'restaurants' || activeTab === 'partners') && (
+        <AdminApprovalsSection
+          key={activeTab}
+          initialTab={activeTab === 'partners' ? 'riders' : 'restaurants'}
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          users={users}
+          onVerifyRestaurant={(id, verified) => verifyRestaurant(id, verified, user?.id ?? 'user-admin-1')}
+          onVerifyPartner={(id, verified) => verifyDeliveryPartner(id, verified, user?.id ?? 'user-admin-1')}
+        />
       )}
 
       {activeTab === 'roles' && (
@@ -273,17 +292,29 @@ export function AdminDashboardView() {
         </div>
       )}
 
-      {activeTab === 'orders' && (
-        <div className="space-y-6">
-          <div>
-            <h2 className="mb-3 font-heading text-base font-bold">Live Orders Monitor</h2>
-            <DataTable data={orders} columns={orderCols} rowKey={(o) => o.id} />
-          </div>
-          <div>
-            <h2 className="mb-3 font-heading text-base font-bold">Recent Transactions</h2>
-            <DataTable data={transactions} columns={txnCols} rowKey={(t) => t.id} />
-          </div>
-        </div>
+      {(activeTab === 'orders' || activeTab === 'complaints' || activeTab === 'audit' || activeTab === 'settings') && (
+        <AdminOperationsSection
+          mode={activeTab}
+          adminId={user?.id ?? 'user-admin-1'}
+          adminName={user?.name ?? 'Super Admin'}
+          orders={orders}
+          supportTickets={supportTickets}
+          auditLogs={auditLogs}
+          settings={settings}
+          onUpdateTicketStatus={(ticketId, status, resolution) =>
+            usePlatformStore.getState().updateTicketStatus(ticketId, status, resolution)
+          }
+          onAddTicketNote={(ticketId, message) =>
+            usePlatformStore.getState().addTicketMessage(ticketId, {
+              userId: user?.id ?? 'user-admin-1',
+              userName: user?.name ?? 'Super Admin',
+              userRole: 'admin',
+              message,
+              isInternal: true,
+            })
+          }
+          onUpdateSettings={(patch) => updatePlatformSettings(patch, user?.id ?? 'user-admin-1')}
+        />
       )}
 
       {activeTab === 'commissions' && (
@@ -435,6 +466,24 @@ export function AdminDashboardView() {
           </button>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingStatusUser)}
+        onClose={() => setPendingStatusUser(null)}
+        title={pendingStatusUser?.isActive ? 'Suspend Demo Account?' : 'Reactivate Demo Account?'}
+        description={
+          pendingStatusUser
+            ? `${pendingStatusUser.isActive ? 'Suspend' : 'Reactivate'} ${pendingStatusUser.name} (${pendingStatusUser.email}) in the demo store? Note: Demo status changes do not enforce backend authentication.`
+            : ''
+        }
+        confirmLabel={pendingStatusUser?.isActive ? 'Confirm Suspend' : 'Confirm Reactivate'}
+        variant={pendingStatusUser?.isActive ? 'danger' : 'primary'}
+        onConfirm={() => {
+          if (!pendingStatusUser) return;
+          const res = toggleUserActive(pendingStatusUser.id, user?.id ?? 'user-admin-1');
+          if (res.ok) toast.success(res.message);
+          else toast.error(res.message);
+        }}
+      />
     </DashboardLayout>
   );
 }

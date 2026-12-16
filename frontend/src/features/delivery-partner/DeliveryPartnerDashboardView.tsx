@@ -422,29 +422,65 @@ export function DeliveryPartnerDashboardView() {
 
       {activeTab === 'history' && (
         <div className="space-y-3">
-          {completedDeliveries.map((d) => (
-            <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-[#16A34A]" />
-                  <span className="font-heading text-sm font-bold">{d.orderNumber}</span>
-                  <StatusBadge status={d.status} />
+          {completedDeliveries.length === 0 ? (
+            <EmptyState
+              title="No completed deliveries yet"
+              description="Completed trips will appear here once you finish a delivery."
+            />
+          ) : (
+            completedDeliveries.map((d) => (
+              <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#16A34A]" />
+                    <span className="font-heading text-sm font-bold">{d.orderNumber}</span>
+                    <StatusBadge status={d.status} />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {d.restaurantAddress.label} → {d.customerAddress.label} • {formatDateTime(d.deliveredAt ?? d.updatedAt)}
+                  </p>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {d.restaurantAddress.label} → {d.customerAddress.label} • {formatDateTime(d.deliveredAt ?? d.updatedAt)}
-                </p>
+                <div className="text-right">
+                  <p className="font-heading text-base font-bold text-[#16A34A]">{formatCurrency(d.earnings + (d.tip ?? 0))}</p>
+                  {d.tip ? <p className="text-[11px] text-amber-600">Includes ₹{d.tip} tip</p> : null}
+                </div>
               </div>
-              <div className="text-right">
-                <p className="font-heading text-base font-bold text-[#16A34A]">{formatCurrency(d.earnings + (d.tip ?? 0))}</p>
-                {d.tip ? <p className="text-[11px] text-amber-600">Includes ₹{d.tip} tip</p> : null}
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
 
       {activeTab === 'earnings' && (
         <div className="space-y-6">
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+              Completed Delivery Earnings Summary
+            </h2>
+            {completedDeliveries.length === 0 ? (
+              <EmptyState
+                title="No completed deliveries yet"
+                description="Earnings from completed deliveries will appear here."
+              />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Total from Completed Deliveries
+                  </p>
+                  <p className="mt-1 font-heading text-2xl font-bold text-[#16A34A]">
+                    {formatCurrency(completedDeliveries.reduce((sum, d) => sum + d.earnings + (d.tip ?? 0), 0))}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-orange-50/80 px-4 py-2.5 text-right dark:bg-slate-800">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Completed Deliveries</p>
+                  <p className="font-heading text-lg font-bold text-slate-900 dark:text-white">
+                    {completedDeliveries.length}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="mb-4 font-heading text-base font-bold">7-Day Rider Earnings (INR)</h2>
             <OrdersBarChart data={RIDER_EARNINGS_SERIES} color="#16A34A" />

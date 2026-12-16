@@ -1,0 +1,197 @@
+import { MOCK_FOOD_ITEMS } from '@/mocks/catalog';
+import { MOCK_COUPONS, MOCK_PLATFORM_SETTINGS } from '@/mocks/engagement';
+import { MOCK_ORDERS } from '@/mocks/operations';
+import { MOCK_ADDRESSES } from '@/mocks/users';
+import type { Order, OrderItem, PaymentMethod, SelectedCustomization } from '@/types';
+import { generateId } from '@/utils';
+
+const serverOrders = new Map<string, Order>(MOCK_ORDERS.map((o) => [o.id, { ...o }]));
+const idempotencyCache = new Map<string, Order>();
+const foodMap = new Map(MOCK_FOOD_ITEMS.map((f) => [f.id, f]));
+
+export function resolveCheckoutActorId(req: Request): string | null {
+  return req.headers.get('x-user-id')?.trim() || null;
+}
+
+export interface CheckoutLineInput {
+  foodItemId: string;
+  quantity: number;
+  customizations?: SelectedCustomization[];
+  specialInstructions?: string;
+}
+
+export interface CheckoutInput {
+  userId: string;
+  idempotencyKey: string;
+  addressId: string;
+  paymentMethod: PaymentMethod;
+  couponCode?: string;
+  specialInstructions?: string;
+  items: CheckoutLineInput[];
+}
+
+export function executeAtomicCheckout(
+  input: CheckoutInput
+): { ok: true; order: Order; replayed: boolean } | { ok: false; status: number; error: string } {
+  const idemKey = `${input.userId}:${input.idempotencyKey}`;
+  const cached = idempotencyCache.get(idemKey);
+  if (cached) {
+    return { ok: true, order: cached, replayed: true };
+  }
+
+  const address = MOCK_ADDRESSES.find((a) => a.id === input.addressId);
+  if (!address) {
+    return { ok: false, status: 404, error: 'Delivery address not found.' };
+  }
+  if (address.userId !== input.userId) {
+    return { ok: false, status: 403, error: 'Forbidden: address does not belong to customer.' };
+  }
+
+  if (!Array.isArray(input.items) || input.items.length === 0) {
+    return { ok: false, status: 400, error: 'Checkout requires at least one item.' };
+  }
+
+  const orderItems: OrderItem[] = [];
+  let restaurantId: string | null = null;
+  let subtotal = 0;
+
+  for (const line of input.items) {
+    const food = foodMap.get(line.foodItemId);
+    if (!food) return { ok: false, status: 404, error: `Food item ${line.foodItemId} not found.` };
+    if (!food.isAvailable) return { ok: false, status: 400, error: `${food.name} is unavailable.` };
+    if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 25) {
+      return { ok: false, status: 400, error: `Invalid quantity for ${food.name}.` };
+    }
+
+    if (restaurantId && restaurantId !== food.restaurantId) {
+      return { ok: false, status: 409, error: 'All checkout items must belong to one restaurant.' };
+    }
+    restaurantId = food.restaurantId;
+
+    let addonPrice = 0;
+    const selections = line.customizations ?? [];
+    for (const cust of food.customizations ?? []) {
+      const sel = selections.find((s) => s.customizationId === cust.id);
+      if (cust.required && (!sel || sel.optionIds.length === 0)) {
+        return { ok: false, status: 400, error: `Missing required customization: ${cust.name}` };
+      }
+      if (sel) {
+        for (const optId of sel.optionIds) {
+          const opt = cust.options.find((o) => o.id === optId);
+          if (!opt) return { ok: false, status: 400, error: `Invalid option ${optId}` };
+          addonPrice += opt.price;
+        }
+      }
+    }
+
+    const unitTotal = food.price + addonPrice;
+    subtotal += unitTotal * line.quantity;
+    orderItems.push({
+      id: generateId('oi-'),
+      foodItemId: food.id,
+      foodItem: food,
+      quantity: line.quantity,
+      customizations: selections,
+      price: unitTotal,
+      specialInstructions: line.specialInstructions?.trim(),
+    });
+  }
+
+  if (!restaurantId) {
+    return { ok: false, status: 400, error: 'Unable to resolve restaurant.' };
+  }
+
+  let discount = 0;
+  let couponId: string | undefined;
+  if (input.couponCode?.trim()) {
+    const code = input.couponCode.trim().toUpperCase();
+    const coupon = MOCK_COUPONS.find((c) => c.code.toUpperCase() === code && c.isActive);
+    if (!coupon) return { ok: false, status: 400, error: `Invalid or inactive coupon: ${code}` };
+    if (subtotal < coupon.minimumOrder) {
+      return { ok: false, status: 400, error: `Coupon ${code} requires minimum order ₹${coupon.minimumOrder}.` };
+    }
+    couponId = coupon.id;
+    if (coupon.type === 'fixed') discount = coupon.value;
+    else if (coupon.type === 'percentage') {
+      discount = Math.round((subtotal * coupon.value) / 100);
+      if (coupon.maximumDiscount) discount = Math.min(discount, coupon.maximumDiscount);
+    }
+  }
+
+  const deliveryFee =
+    subtotal >= MOCK_PLATFORM_SETTINGS.freeDeliveryThreshold ? 0 : MOCK_PLATFORM_SETTINGS.baseDeliveryFee;
+  const tax = Math.round(subtotal * (MOCK_PLATFORM_SETTINGS.gstRate / 100));
+  const total = Math.max(0, subtotal + deliveryFee + tax - discount);
+  const now = new Date().toISOString();
+
+  const order: Order = {
+    id: generateId('ord-'),
+    orderNumber: `BB-${Math.floor(100000 + Math.random() * 900000)}`,
+    customerId: input.userId,
+    restaurantId,
+    items: orderItems,
+    status: 'pending',
+    statusHistory: [{ status: 'pending', timestamp: now, updatedBy: input.userId, note: 'Order placed via checkout API' }],
+    subtotal,
+    deliveryFee,
+    tax,
+    discount,
+    total,
+    paymentStatus: input.paymentMethod === 'cod' ? 'pending' : 'paid',
+    paymentMethod: input.paymentMethod,
+    paymentId: input.paymentMethod === 'cod' ? undefined : generateId('pay-'),
+    address,
+    couponId,
+    couponDiscount: discount || undefined,
+    specialInstructions: input.specialInstructions?.trim(),
+    otp: String(Math.floor(1000 + Math.random() * 9000)),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  serverOrders.set(order.id, order);
+  idempotencyCache.set(idemKey, order);
+  return { ok: true, order, replayed: false };
+}
+
+export function listServerOrdersForCustomer(userId: string): Order[] {
+  return Array.from(serverOrders.values()).filter((o) => o.customerId === userId);
+}
+
+export function getServerOrderById(orderId: string): Order | null {
+  return serverOrders.get(orderId) ?? null;
+}
+
+export function buildAuthorizedReorder(order: Order) {
+  const availableItems: Array<{
+    foodItemId: string;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    customizations: SelectedCustomization[];
+    specialInstructions?: string;
+  }> = [];
+  const unavailableNames: string[] = [];
+
+  for (const item of order.items) {
+    const liveFood = foodMap.get(item.foodItemId);
+    if (!liveFood || !liveFood.isAvailable) {
+      unavailableNames.push(item.foodItem.name);
+      continue;
+    }
+    availableItems.push({
+      foodItemId: liveFood.id,
+      name: liveFood.name,
+      quantity: item.quantity,
+      unitPrice: liveFood.price,
+      customizations: item.customizations,
+      specialInstructions: item.specialInstructions,
+    });
+  }
+
+  return {
+    restaurantId: order.restaurantId,
+    items: availableItems,
+    unavailableItems: unavailableNames,
+  };
+}

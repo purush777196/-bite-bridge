@@ -8,6 +8,7 @@ import {
   Check,
   ChefHat,
   Clock,
+  Copy,
   Download,
   Edit3,
   IndianRupee,
@@ -18,8 +19,10 @@ import {
   Plus,
   Settings,
   ShoppingBag,
+  Star,
   Tag,
   Trash2,
+  Trophy,
   Users,
   Utensils,
   X,
@@ -35,10 +38,91 @@ import { MenuScheduleModal, formatAvailabilitySchedule } from './MenuScheduleMod
 import { BulkPriceUpdateModal } from './BulkPriceUpdateModal';
 import { ManageAddonsModal } from './ManageAddonsModal';
 import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementSection';
+import { ComboMealsSection } from './ComboMealsSection';
+import { SpecialMenusSection } from './SpecialMenusSection';
+import { HappyHourDiscountsSection } from './HappyHourDiscountsSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import type { FoodItem, Order } from '@/types';
-import { exportToCSV, formatCurrency, formatDateTime } from '@/utils';
+import type {
+  AllergenInfoStatus,
+  DietaryLabel,
+  FoodAllergen,
+  FoodCustomization,
+  FoodItem,
+  Order,
+} from '@/types';
+import { exportToCSV, formatCurrency, formatDateTime, generateId } from '@/utils';
+
+const DIETARY_LABELS: DietaryLabel[] = [
+  'Vegetarian',
+  'Non-Vegetarian',
+  'Vegan',
+  'Eggless',
+  'Gluten-Free',
+  'Dairy-Free',
+  'Jain Food',
+];
+
+const DIETARY_BADGE_STYLES: Record<DietaryLabel, string> = {
+  Vegetarian: 'bg-emerald-100 text-[#16A34A] dark:bg-emerald-500/20 dark:text-emerald-300',
+  'Non-Vegetarian': 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+  Vegan: 'bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300',
+  Eggless: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
+  'Gluten-Free': 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300',
+  'Dairy-Free': 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300',
+  'Jain Food': 'bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-300',
+};
+
+function getItemDietaryLabels(item: FoodItem): DietaryLabel[] {
+  if (item.dietaryLabels && item.dietaryLabels.length > 0) return item.dietaryLabels;
+  return [item.isVeg ? 'Vegetarian' : 'Non-Vegetarian'];
+}
+
+function validateDietaryLabels(labels: DietaryLabel[]): string | null {
+  if (labels.includes('Non-Vegetarian')) {
+    const conflicts: DietaryLabel[] = ['Vegetarian', 'Vegan', 'Eggless', 'Jain Food'];
+    const found = conflicts.find((c) => labels.includes(c));
+    if (found) {
+      return `Contradictory dietary labels: Non-Vegetarian cannot be combined with ${found}.`;
+    }
+  }
+  return null;
+}
+
+const ALLERGEN_OPTIONS: FoodAllergen[] = [
+  'Milk',
+  'Eggs',
+  'Peanuts',
+  'Tree Nuts',
+  'Wheat',
+  'Soy',
+  'Fish',
+  'Shellfish',
+  'Sesame',
+];
+
+const LEGACY_ALLERGEN_MAP: Record<string, string> = {
+  Dairy: 'Milk',
+  Nuts: 'Tree Nuts',
+  Gluten: 'Wheat',
+};
+
+function normalizeAllergenList(list?: string[]): string[] {
+  if (!list) return [];
+  return Array.from(new Set(list.map((a) => LEGACY_ALLERGEN_MAP[a] ?? a)));
+}
+
+function getItemAllergenInfo(item: FoodItem): {
+  status: AllergenInfoStatus;
+  allergens: string[];
+  crossContaminationWarning: string;
+} {
+  const allergens = normalizeAllergenList(item.allergens);
+  const crossContaminationWarning = item.crossContaminationWarning?.trim() ?? '';
+  const status: AllergenInfoStatus =
+    item.allergenInfoStatus ?? (allergens.length > 0 || crossContaminationWarning.length > 0 ? 'declared' : 'not_provided');
+  return { status, allergens, crossContaminationWarning };
+}
 
 const SALES_SERIES = [
   { label: 'Mon', revenue: 18400, orders: 34 },
@@ -67,6 +151,8 @@ export function RestaurantDashboardView() {
     updateFoodItem,
     deleteFoodItem,
     toggleFoodAvailability,
+    toggleFoodFeatured,
+    updateFoodFeaturedPriority,
     updateFoodAvailabilitySchedule,
     bulkUpdateFoodPrices,
     updateFoodCustomizations,
@@ -95,6 +181,12 @@ export function RestaurantDashboardView() {
   const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
   const [scheduleItemId, setScheduleItemId] = useState<string | null>(null);
   const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([]);
+  const [menuFilter, setMenuFilter] = useState<'all' | 'featured' | 'bestsellers'>('all');
+  const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryLabel>('all');
+  const [allergenFilter, setAllergenFilter] = useState<'all' | 'not_provided' | 'declared_any' | FoodAllergen>('all');
+  const [menuSalesSort, setMenuSalesSort] = useState<'default' | 'highest' | 'lowest'>('default');
+  const [salesWindow, setSalesWindow] = useState<'7d' | '30d' | 'all'>('30d');
+  const [referenceNow] = useState(() => Date.now());
   const [bulkPriceModalOpen, setBulkPriceModalOpen] = useState(false);
   const [addonsItemId, setAddonsItemId] = useState<string | null>(null);
   const [itemForm, setItemForm] = useState({
@@ -103,8 +195,14 @@ export function RestaurantDashboardView() {
     price: 299,
     categoryId: categories.find((c) => c.restaurantId === restId)?.id ?? 'cat-1',
     isVeg: true,
+    dietaryLabels: ['Vegetarian'] as DietaryLabel[],
+    allergenInfoStatus: 'not_provided' as AllergenInfoStatus,
+    allergens: [] as string[],
+    crossContaminationWarning: '',
+    isAvailable: true,
     preparationTime: 15,
     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
+    customizations: [] as FoodCustomization[],
   });
 
   const [newCatName, setNewCatName] = useState('');
@@ -148,6 +246,83 @@ export function RestaurantDashboardView() {
   }, [orderFilter, incomingOrders, activeOrders, completedOrders, cancelledOrders, restOrders]);
 
   const restMenu = foodItems.filter((f) => f.restaurantId === restId);
+  const featuredMenuCount = restMenu.filter((f) => f.isFeatured && f.isAvailable).length;
+
+  // Compute units sold strictly from completed (delivered) orders, excluding cancelled/refunded
+  const { unitsSoldMap, bestsellerRankMap, hasSalesData } = useMemo(() => {
+    const cutoffMs =
+      salesWindow === '7d'
+        ? referenceNow - 7 * 86400000
+        : salesWindow === '30d'
+        ? referenceNow - 30 * 86400000
+        : 0;
+
+    const counts: Record<string, number> = {};
+    orders.forEach((o) => {
+      if (o.restaurantId !== restId) return;
+      if (o.status !== 'delivered') return;
+      const orderTs = new Date(o.actualDeliveryTime ?? o.createdAt).getTime();
+      if (cutoffMs > 0 && (Number.isNaN(orderTs) || orderTs < cutoffMs)) return;
+      o.items.forEach((it) => {
+        counts[it.foodItemId] = (counts[it.foodItemId] ?? 0) + it.quantity;
+      });
+    });
+
+    const topFive = restMenu
+      .filter((item) => item.isAvailable && (counts[item.id] ?? 0) > 0)
+      .sort((a, b) => (counts[b.id] ?? 0) - (counts[a.id] ?? 0) || a.name.localeCompare(b.name))
+      .slice(0, 5);
+
+    const rankMap: Record<string, number> = {};
+    topFive.forEach((item, idx) => {
+      rankMap[item.id] = idx + 1;
+    });
+
+    const totalUnits = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    return { unitsSoldMap: counts, bestsellerRankMap: rankMap, hasSalesData: totalUnits > 0 };
+  }, [orders, restId, restMenu, salesWindow, referenceNow]);
+
+  const bestsellerCount = Object.keys(bestsellerRankMap).length;
+
+  const visibleMenu = useMemo(() => {
+    let base = restMenu;
+    if (menuFilter === 'featured') {
+      base = restMenu.filter((f) => f.isFeatured && f.isAvailable);
+    } else if (menuFilter === 'bestsellers') {
+      base = restMenu.filter((f) => Boolean(bestsellerRankMap[f.id]));
+    }
+    if (dietaryFilter !== 'all') {
+      base = base.filter((f) => getItemDietaryLabels(f).includes(dietaryFilter));
+    }
+    if (allergenFilter !== 'all') {
+      base = base.filter((f) => {
+        const info = getItemAllergenInfo(f);
+        if (allergenFilter === 'not_provided') return info.status === 'not_provided';
+        if (allergenFilter === 'declared_any') return info.status === 'declared';
+        return info.status === 'declared' && info.allergens.includes(allergenFilter);
+      });
+    }
+
+    if (menuSalesSort === 'highest') {
+      return [...base].sort(
+        (a, b) => (unitsSoldMap[b.id] ?? 0) - (unitsSoldMap[a.id] ?? 0)
+      );
+    }
+    if (menuSalesSort === 'lowest') {
+      return [...base].sort(
+        (a, b) => (unitsSoldMap[a.id] ?? 0) - (unitsSoldMap[b.id] ?? 0)
+      );
+    }
+    if (menuFilter === 'featured') {
+      return [...base].sort((a, b) => (a.featuredPriority ?? 99) - (b.featuredPriority ?? 99));
+    }
+    if (menuFilter === 'bestsellers') {
+      return [...base].sort(
+        (a, b) => (bestsellerRankMap[a.id] ?? 99) - (bestsellerRankMap[b.id] ?? 99)
+      );
+    }
+    return base;
+  }, [restMenu, menuFilter, dietaryFilter, allergenFilter, menuSalesSort, bestsellerRankMap, unitsSoldMap]);
   const restCategories = categories.filter((c) => c.restaurantId === restId);
   const restInventory = inventory.filter((i) => i.restaurantId === restId);
   const lowStockItems = restInventory.filter((i) => i.status === 'low_stock');
@@ -234,28 +409,121 @@ export function RestaurantDashboardView() {
     },
   ];
 
+  const handleDuplicateMenuItem = (item: FoodItem) => {
+    const clonedCustomizations: FoodCustomization[] = (item.customizations ?? []).map((group) => ({
+      ...group,
+      id: generateId('cust-'),
+      options: group.options.map((opt) => ({
+        ...opt,
+        id: generateId('opt-'),
+      })),
+    }));
+    const allergenInfo = getItemAllergenInfo(item);
+    setEditingItem(null);
+    setItemForm({
+      name: `${item.name} (Copy)`,
+      description: item.description,
+      price: item.price,
+      categoryId: item.categoryId,
+      isVeg: item.isVeg,
+      dietaryLabels: getItemDietaryLabels(item),
+      allergenInfoStatus: allergenInfo.status,
+      allergens: allergenInfo.allergens,
+      crossContaminationWarning: allergenInfo.crossContaminationWarning,
+      isAvailable: false,
+      preparationTime: item.preparationTime,
+      image: item.image,
+      customizations: clonedCustomizations,
+    });
+    setItemModalOpen(true);
+  };
+
+  const toggleFormDietaryLabel = (label: DietaryLabel) => {
+    const current = itemForm.dietaryLabels;
+    const next = current.includes(label)
+      ? current.filter((l) => l !== label)
+      : [...current, label];
+    const conflictError = validateDietaryLabels(next);
+    if (conflictError) {
+      toast.error(conflictError);
+      return;
+    }
+    const derivedVeg = next.includes('Non-Vegetarian')
+      ? false
+      : next.some((l) => ['Vegetarian', 'Vegan', 'Jain Food'].includes(l))
+      ? true
+      : itemForm.isVeg;
+    setItemForm({ ...itemForm, dietaryLabels: next, isVeg: derivedVeg });
+  };
+
   const handleSaveMenuItem = () => {
-    if (!itemForm.name.trim()) {
+    const trimmedName = itemForm.name.trim();
+    if (!trimmedName) {
       toast.error('Dish name is required.');
       return;
     }
+    const numericPrice = Number(itemForm.price);
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      toast.error('Dish price must be greater than ₹0.');
+      return;
+    }
+    const numericPrep = Number(itemForm.preparationTime);
+    if (!Number.isFinite(numericPrep) || numericPrep < 1) {
+      toast.error('Preparation time must be at least 1 minute.');
+      return;
+    }
+    const dietaryError = validateDietaryLabels(itemForm.dietaryLabels);
+    if (dietaryError) {
+      toast.error(dietaryError);
+      return;
+    }
+    const trimmedCrossWarning = itemForm.crossContaminationWarning.trim();
+    if (
+      itemForm.allergenInfoStatus === 'declared' &&
+      itemForm.allergens.length === 0 &&
+      !trimmedCrossWarning
+    ) {
+      toast.error(
+        'Select at least one allergen or add a cross-contamination warning, or switch to "Info Not Provided".'
+      );
+      return;
+    }
+    const normalizedAllergens =
+      itemForm.allergenInfoStatus === 'declared' ? itemForm.allergens : [];
+    const savedCrossWarning =
+      itemForm.allergenInfoStatus === 'declared' && trimmedCrossWarning
+        ? trimmedCrossWarning
+        : undefined;
     if (editingItem) {
-      updateFoodItem(editingItem.id, itemForm);
-      toast.success(`Updated ${itemForm.name}`);
+      updateFoodItem(editingItem.id, {
+        ...itemForm,
+        name: trimmedName,
+        price: numericPrice,
+        preparationTime: numericPrep,
+        allergens: normalizedAllergens,
+        allergenInfoStatus: itemForm.allergenInfoStatus,
+        crossContaminationWarning: savedCrossWarning,
+      });
+      toast.success(`Updated ${trimmedName}`);
     } else {
       addFoodItem({
         restaurantId: restId,
         categoryId: itemForm.categoryId,
-        name: itemForm.name,
-        description: itemForm.description || 'Chef special house preparation.',
-        price: Number(itemForm.price),
-        image: itemForm.image,
+        name: trimmedName,
+        description: itemForm.description.trim() || 'Chef special house preparation.',
+        price: numericPrice,
+        image: itemForm.image.trim() || 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
         isVeg: itemForm.isVeg,
-        isAvailable: true,
-        preparationTime: Number(itemForm.preparationTime),
+        dietaryLabels: itemForm.dietaryLabels,
+        allergens: normalizedAllergens,
+        allergenInfoStatus: itemForm.allergenInfoStatus,
+        crossContaminationWarning: savedCrossWarning,
+        isAvailable: itemForm.isAvailable,
+        preparationTime: numericPrep,
+        customizations: itemForm.customizations,
         tags: ['House Special'],
       });
-      toast.success(`Added ${itemForm.name} to menu!`);
+      toast.success(`Added ${trimmedName} to menu!`);
     }
     setItemModalOpen(false);
   };
@@ -432,6 +700,83 @@ export function RestaurantDashboardView() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="font-heading text-lg font-bold">Menu Items ({restMenu.length})</h2>
+              <div className="inline-flex rounded-xl border border-orange-100 bg-white p-1 text-xs font-bold dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setMenuFilter('all')}
+                  className={`rounded-lg px-2.5 py-1 transition ${
+                    menuFilter === 'all' ? 'bg-[#F97316] text-white' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  All ({restMenu.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMenuFilter('featured')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                    menuFilter === 'featured' ? 'bg-[#FACC15] text-slate-900' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Star className="h-3 w-3 fill-current" /> Featured ({featuredMenuCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMenuFilter('bestsellers')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                    menuFilter === 'bestsellers' ? 'bg-[#16A34A] text-white' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Trophy className="h-3 w-3" /> Bestsellers ({bestsellerCount})
+                </button>
+              </div>
+              <select
+                value={salesWindow}
+                onChange={(e) => setSalesWindow(e.target.value as typeof salesWindow)}
+                aria-label="Sales timeframe filter"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="all">All Time</option>
+              </select>
+              <select
+                value={menuSalesSort}
+                onChange={(e) => setMenuSalesSort(e.target.value as typeof menuSalesSort)}
+                aria-label="Sort by sales"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="default">Default Order</option>
+                <option value="highest">Highest Sales</option>
+                <option value="lowest">Lowest Sales</option>
+              </select>
+              <select
+                value={dietaryFilter}
+                onChange={(e) => setDietaryFilter(e.target.value as typeof dietaryFilter)}
+                aria-label="Filter by dietary label"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="all">All Dietary Labels</option>
+                {DIETARY_LABELS.map((label) => (
+                  <option key={label} value={label}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={allergenFilter}
+                onChange={(e) => setAllergenFilter(e.target.value as typeof allergenFilter)}
+                aria-label="Filter by allergen information"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="all">All Allergen Info</option>
+                <option value="not_provided">Allergen Info Not Provided</option>
+                <option value="declared_any">Has Declared Allergens</option>
+                {ALLERGEN_OPTIONS.map((allergen) => (
+                  <option key={allergen} value={allergen}>
+                    Contains: {allergen}
+                  </option>
+                ))}
+              </select>
               {restMenu.length > 0 && (
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                   <input
@@ -470,8 +815,14 @@ export function RestaurantDashboardView() {
                     price: 299,
                     categoryId: restCategories[0]?.id ?? 'cat-1',
                     isVeg: true,
+                    dietaryLabels: ['Vegetarian'],
+                    allergenInfoStatus: 'not_provided',
+                    allergens: [],
+                    crossContaminationWarning: '',
+                    isAvailable: true,
                     preparationTime: 15,
                     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
+                    customizations: [],
                   });
                   setItemModalOpen(true);
                 }}
@@ -482,10 +833,39 @@ export function RestaurantDashboardView() {
             </div>
           </div>
 
+          {visibleMenu.length === 0 || (menuFilter === 'bestsellers' && !hasSalesData) ? (
+            <EmptyState
+              title={
+                menuFilter === 'bestsellers'
+                  ? 'No bestseller sales data available'
+                  : 'No featured dishes yet'
+              }
+              description={
+                menuFilter === 'bestsellers'
+                  ? 'Completed (delivered) orders in the selected timeframe are required to compute top-selling items.'
+                  : 'Click the Star icon on any in-stock dish to mark it as Featured.'
+              }
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuFilter('all');
+                    setSalesWindow('all');
+                  }}
+                  className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+                >
+                  View All Dishes
+                </button>
+              }
+            />
+          ) : (
           <div className="grid gap-4 md:grid-cols-2">
-            {restMenu.map((item) => {
+            {visibleMenu.map((item) => {
               const schedule = item.availabilitySchedule;
               const isSelected = selectedMenuIds.includes(item.id);
+              const isFeaturedActive = Boolean(item.isFeatured && item.isAvailable);
+              const bestsellerRank = bestsellerRankMap[item.id];
+              const unitsSold = unitsSoldMap[item.id] ?? 0;
               return (
                 <div
                   key={item.id}
@@ -509,14 +889,91 @@ export function RestaurantDashboardView() {
                         className="mt-1 h-4 w-4 cursor-pointer accent-[#F97316]"
                       />
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-[#16A34A]' : 'bg-rose-600'}`} />
                           <h3 className="font-heading text-sm font-bold">{item.name}</h3>
+                          {bestsellerRank && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#16A34A] dark:bg-emerald-500/20 dark:text-emerald-300">
+                              <Trophy className="h-3 w-3" /> Bestseller #{bestsellerRank}
+                            </span>
+                          )}
+                          {isFeaturedActive && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                              <Star className="h-3 w-3 fill-[#FACC15] text-[#FACC15]" /> Featured #{item.featuredPriority ?? 1}
+                            </span>
+                          )}
                         </div>
-                        <p className="mt-1 text-xs text-slate-500">{formatCurrency(item.price)} • {item.preparationTime} mins prep</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {formatCurrency(item.price)} • {item.preparationTime} mins prep •{' '}
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">{unitsSold} sold</span>
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {getItemDietaryLabels(item).map((label) => (
+                            <span
+                              key={label}
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${DIETARY_BADGE_STYLES[label]}`}
+                            >
+                              {label}
+                            </span>
+                          ))}
+                        </div>
+                        {(() => {
+                          const allergenInfo = getItemAllergenInfo(item);
+                          if (allergenInfo.status === 'not_provided') {
+                            return (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                  Allergen Info Not Provided
+                                </span>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="mt-1.5 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {allergenInfo.allergens.map((allergen) => (
+                                  <span
+                                    key={allergen}
+                                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+                                  >
+                                    <AlertTriangle className="h-2.5 w-2.5" /> Allergen: {allergen}
+                                  </span>
+                                ))}
+                                {allergenInfo.allergens.length === 0 && (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
+                                    <AlertTriangle className="h-2.5 w-2.5" /> See Allergen Note (Not Certified Free)
+                                  </span>
+                                )}
+                              </div>
+                              {allergenInfo.crossContaminationWarning && (
+                                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                  Cross-contamination note: {allergenInfo.crossContaminationWarning}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = toggleFoodFeatured(item.id);
+                          if (res.ok) toast.success(res.message);
+                          else toast.error(res.message);
+                        }}
+                        aria-label={isFeaturedActive ? `Unfeature ${item.name}` : `Mark ${item.name} as Featured`}
+                        title={isFeaturedActive ? 'Unfeature Dish' : 'Mark as Featured'}
+                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+                          isFeaturedActive
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                            : 'border border-slate-200 text-slate-500 hover:border-amber-300 hover:text-amber-700 dark:border-slate-700'
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${isFeaturedActive ? 'fill-[#FACC15] text-[#FACC15]' : ''}`} />
+                        {isFeaturedActive ? 'Featured' : 'Feature'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -531,7 +988,17 @@ export function RestaurantDashboardView() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => handleDuplicateMenuItem(item)}
+                        aria-label={`Duplicate ${item.name}`}
+                        title="Duplicate Dish"
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:border-[#F97316] hover:text-[#F97316] dark:border-slate-700"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
+                          const allergenInfo = getItemAllergenInfo(item);
                           setEditingItem(item);
                           setItemForm({
                             name: item.name,
@@ -539,8 +1006,14 @@ export function RestaurantDashboardView() {
                             price: item.price,
                             categoryId: item.categoryId,
                             isVeg: item.isVeg,
+                            dietaryLabels: getItemDietaryLabels(item),
+                            allergenInfoStatus: allergenInfo.status,
+                            allergens: allergenInfo.allergens,
+                            crossContaminationWarning: allergenInfo.crossContaminationWarning,
+                            isAvailable: item.isAvailable,
                             preparationTime: item.preparationTime,
                             image: item.image,
+                            customizations: item.customizations ?? [],
                           });
                           setItemModalOpen(true);
                         }}
@@ -577,7 +1050,25 @@ export function RestaurantDashboardView() {
                       <CalendarClock className="h-3.5 w-3.5 shrink-0" />
                       {formatAvailabilitySchedule(schedule)}
                     </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isFeaturedActive && (
+                          <label className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                            <span>Priority:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={99}
+                              value={item.featuredPriority ?? 1}
+                              onChange={(e) => {
+                                const res = updateFoodFeaturedPriority(item.id, Number(e.target.value));
+                                if (res.ok) toast.success(res.message);
+                                else toast.error(res.message);
+                              }}
+                              aria-label={`Featured priority for ${item.name}`}
+                              className="w-12 rounded border border-amber-200 bg-white px-1.5 py-0.5 text-center font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            />
+                          </label>
+                        )}
                         <button
                           type="button"
                           onClick={() => setAddonsItemId(item.id)}
@@ -611,6 +1102,10 @@ export function RestaurantDashboardView() {
               );
             })}
           </div>
+          )}
+
+          <ComboMealsSection restaurantId={restId} menuItems={restMenu} />
+          <SpecialMenusSection restaurantId={restId} menuItems={restMenu} />
         </div>
       )}
 
@@ -964,6 +1459,12 @@ export function RestaurantDashboardView() {
               </div>
             ))}
           </div>
+
+          <HappyHourDiscountsSection
+            restaurantId={restId}
+            menuItems={restMenu}
+            categories={restCategories}
+          />
         </div>
       )}
 
@@ -1107,8 +1608,29 @@ export function RestaurantDashboardView() {
             className="w-full rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700 dark:bg-slate-800"
           />
           <div className="grid grid-cols-2 gap-3">
+            <select
+              value={itemForm.categoryId}
+              onChange={(e) => setItemForm({ ...itemForm, categoryId: e.target.value })}
+              aria-label="Food category"
+              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+            >
+              {restCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+            <input
+              placeholder="Image URL"
+              value={itemForm.image}
+              onChange={(e) => setItemForm({ ...itemForm, image: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <input
               type="number"
+              min={1}
               placeholder="Price (INR)"
               value={itemForm.price}
               onChange={(e) => setItemForm({ ...itemForm, price: Number(e.target.value) })}
@@ -1116,21 +1638,161 @@ export function RestaurantDashboardView() {
             />
             <input
               type="number"
+              min={1}
               placeholder="Prep mins"
               value={itemForm.preparationTime}
               onChange={(e) => setItemForm({ ...itemForm, preparationTime: Number(e.target.value) })}
               className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={itemForm.isVeg}
-              onChange={(e) => setItemForm({ ...itemForm, isVeg: e.target.checked })}
-              className="accent-[#16A34A]"
-            />
-            Pure Vegetarian Dish
-          </label>
+          <div className="flex flex-wrap items-center gap-4 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={itemForm.isVeg}
+                onChange={(e) => {
+                  const veg = e.target.checked;
+                  const filtered = itemForm.dietaryLabels.filter(
+                    (l) => l !== 'Vegetarian' && l !== 'Non-Vegetarian'
+                  );
+                  const nextLabels: DietaryLabel[] = [veg ? 'Vegetarian' : 'Non-Vegetarian', ...filtered];
+                  const err = validateDietaryLabels(nextLabels);
+                  if (err) {
+                    toast.error(err);
+                    return;
+                  }
+                  setItemForm({ ...itemForm, isVeg: veg, dietaryLabels: nextLabels });
+                }}
+                className="accent-[#16A34A]"
+              />
+              Pure Vegetarian Dish
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={itemForm.isAvailable}
+                onChange={(e) => setItemForm({ ...itemForm, isAvailable: e.target.checked })}
+                className="accent-[#F97316]"
+              />
+              Available Now
+            </label>
+          </div>
+          <div className="rounded-xl border border-orange-100 bg-orange-50/40 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Declared Dietary Labels
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {DIETARY_LABELS.map((label) => {
+                const active = itemForm.dietaryLabels.includes(label);
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => toggleFormDietaryLabel(label)}
+                    className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${
+                      active
+                        ? `${DIETARY_BADGE_STYLES[label]} ring-2 ring-[#F97316]/40`
+                        : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] text-slate-500">
+              Restaurant-declared dietary info only — not a verified allergen safety guarantee.
+            </p>
+          </div>
+          <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Allergen Declaration
+              </p>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItemForm({
+                      ...itemForm,
+                      allergenInfoStatus: 'not_provided',
+                    })
+                  }
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    itemForm.allergenInfoStatus === 'not_provided'
+                      ? 'bg-[#0F172A] text-white dark:bg-slate-200 dark:text-slate-900'
+                      : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Info Not Provided
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItemForm({
+                      ...itemForm,
+                      allergenInfoStatus: 'declared',
+                    })
+                  }
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    itemForm.allergenInfoStatus === 'declared'
+                      ? 'bg-rose-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Declare Allergens
+                </button>
+              </div>
+            </div>
+            {itemForm.allergenInfoStatus === 'declared' ? (
+              <>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {ALLERGEN_OPTIONS.map((allergen) => {
+                    const selected = itemForm.allergens.includes(allergen);
+                    return (
+                      <button
+                        key={allergen}
+                        type="button"
+                        onClick={() => {
+                          const exists = itemForm.allergens.includes(allergen);
+                          const nextAllergens = exists
+                            ? itemForm.allergens.filter((a) => a !== allergen)
+                            : [...itemForm.allergens, allergen];
+                          setItemForm({ ...itemForm, allergens: nextAllergens });
+                        }}
+                        className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${
+                          selected
+                            ? 'bg-rose-600 text-white ring-2 ring-rose-300'
+                            : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {allergen}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  type="text"
+                  value={itemForm.crossContaminationWarning}
+                  onChange={(e) =>
+                    setItemForm({ ...itemForm, crossContaminationWarning: e.target.value })
+                  }
+                  placeholder="Optional cross-contamination warning (e.g. Prepared in shared nut kitchen)"
+                  className="mt-2.5 w-full rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+              </>
+            ) : (
+              <p className="mt-2 text-[11px] text-slate-500">
+                Marked as &ldquo;Allergen Info Not Provided&rdquo;. Empty selections are never treated as allergen-free.
+              </p>
+            )}
+          </div>
+          {itemForm.customizations.length > 0 && (
+            <p className="rounded-xl bg-orange-50/70 px-3 py-2 text-xs font-medium text-[#F97316] dark:bg-orange-500/10">
+              Includes {itemForm.customizations.length} copied variant/addon group(s) (
+              {itemForm.customizations.reduce((s, g) => s + g.options.length, 0)} options).
+            </p>
+          )}
           <button
             type="button"
             onClick={handleSaveMenuItem}

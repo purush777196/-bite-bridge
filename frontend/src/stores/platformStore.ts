@@ -6,6 +6,7 @@ import type {
   AvailabilitySchedule,
   Campaign,
   CartItem,
+  ComboMeal,
   Coupon,
   Delivery,
   DeliveryIssue,
@@ -16,6 +17,7 @@ import type {
   FoodCategory,
   FoodCustomization,
   FoodItem,
+  HappyHourDiscount,
   InventoryItem,
   Invoice,
   KitchenOrder,
@@ -37,6 +39,7 @@ import type {
   Review,
   SelectedCustomization,
   Settlement,
+  SpecialMenu,
   SupportTicket,
   TicketPriority,
   TicketStatus,
@@ -76,6 +79,7 @@ import {
 } from '@/mocks';
 import { STORAGE_KEYS } from '@/constants';
 import { generateId, generateOrderNumber, generateTicketNumber } from '@/utils';
+import { validateHappyHourDiscount } from '@/utils/happyHourDiscounts';
 
 export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
@@ -101,6 +105,9 @@ interface PlatformState {
   restaurants: Restaurant[];
   categories: FoodCategory[];
   foodItems: FoodItem[];
+  comboMeals: ComboMeal[];
+  specialMenus: SpecialMenu[];
+  happyHourDiscounts: HappyHourDiscount[];
   orders: Order[];
   kitchenOrders: KitchenOrder[];
   deliveries: Delivery[];
@@ -170,9 +177,28 @@ interface PlatformState {
   updateFoodItem: (id: string, patch: Partial<FoodItem>) => void;
   deleteFoodItem: (id: string) => void;
   toggleFoodAvailability: (id: string) => void;
+  toggleFoodFeatured: (id: string) => ActionResult;
+  updateFoodFeaturedPriority: (id: string, priority: number) => ActionResult;
   updateFoodAvailabilitySchedule: (id: string, schedule: AvailabilitySchedule | undefined) => void;
   bulkUpdateFoodPrices: (updates: { id: string; price: number }[]) => void;
   updateFoodCustomizations: (id: string, customizations: FoodCustomization[]) => void;
+  addComboMeal: (combo: Omit<ComboMeal, 'id' | 'createdAt' | 'updatedAt'>) => ActionResult<ComboMeal>;
+  updateComboMeal: (id: string, patch: Partial<Omit<ComboMeal, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>) => ActionResult;
+  deleteComboMeal: (id: string) => void;
+  toggleComboMealStatus: (id: string) => ActionResult;
+  addSpecialMenu: (menu: Omit<SpecialMenu, 'id' | 'createdAt' | 'updatedAt'>) => ActionResult<SpecialMenu>;
+  updateSpecialMenu: (id: string, patch: Partial<Omit<SpecialMenu, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>) => ActionResult;
+  deleteSpecialMenu: (id: string) => void;
+  toggleSpecialMenuEnabled: (id: string) => ActionResult;
+  addHappyHourDiscount: (
+    discount: Omit<HappyHourDiscount, 'id' | 'createdAt' | 'updatedAt'>
+  ) => ActionResult<HappyHourDiscount>;
+  updateHappyHourDiscount: (
+    id: string,
+    patch: Partial<Omit<HappyHourDiscount, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>
+  ) => ActionResult;
+  deleteHappyHourDiscount: (id: string) => void;
+  toggleHappyHourDiscountEnabled: (id: string) => ActionResult;
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
@@ -198,7 +224,7 @@ interface PlatformState {
   updateDeliveryZone: (id: string, patch: Partial<DeliveryZone>) => void;
 
   // Admin, Finance, Support & Marketing
-  toggleUserActive: (userId: string, actorId: string) => void;
+  toggleUserActive: (userId: string, actorId: string) => ActionResult;
   verifyRestaurant: (restaurantId: string, verified: boolean, actorId: string) => void;
   updateRestaurantCommission: (restaurantId: string, commissionRate: number, actorId: string) => void;
   verifyDeliveryPartner: (partnerId: string, verified: boolean, actorId: string) => void;
@@ -208,6 +234,7 @@ interface PlatformState {
   updateRefundStatus: (refundId: string, status: RefundStatus, actorId: string, rejectionReason?: string) => void;
   addTicket: (ticket: { customerId: string; customerName: string; customerEmail: string; type: SupportTicket['type']; priority: TicketPriority; subject: string; description: string; relatedOrderId?: string }) => SupportTicket;
   updateTicketStatus: (ticketId: string, status: TicketStatus, resolution?: string) => void;
+  escalateTicket: (ticketId: string, reason: string) => ActionResult;
   assignTicket: (ticketId: string, staffName: string) => void;
   addTicketMessage: (ticketId: string, message: { userId: string; userName: string; userRole: UserRole; message: string; isInternal?: boolean }) => void;
   addFAQ: (faq: Omit<FAQItem, 'id' | 'updatedAt'>) => void;
@@ -230,6 +257,71 @@ const initialData = () => ({
   restaurants: MOCK_RESTAURANTS,
   categories: MOCK_CATEGORIES,
   foodItems: MOCK_FOOD_ITEMS,
+  comboMeals: [
+    {
+      id: 'combo-1',
+      restaurantId: 'rest-1',
+      name: 'Royal Mughlai Feast Combo',
+      description: 'Hyderabadi Chicken Dum Biryani paired with Old Delhi Butter Chicken for a celebratory feast.',
+      image: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&auto=format&fit=crop&q=80',
+      items: [
+        { foodItemId: 'food-1', quantity: 1 },
+        { foodItemId: 'food-2', quantity: 1 },
+      ],
+      sellingPrice: 599,
+      status: 'active',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ] as ComboMeal[],
+  specialMenus: [
+    {
+      id: 'smenu-1',
+      restaurantId: 'rest-1',
+      name: 'Morning Breakfast Express',
+      menuType: 'Breakfast',
+      description: 'Quick morning favourites and fresh chai combos.',
+      foodItemIds: ['food-1', 'food-2'],
+      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      startTime: '07:00',
+      endTime: '11:30',
+      isEnabled: true,
+      createdAt: '2026-12-01T07:00:00.000Z',
+      updatedAt: '2026-12-10T07:00:00.000Z',
+    },
+    {
+      id: 'smenu-2',
+      restaurantId: 'rest-1',
+      name: 'Late Night Midnight Cravings',
+      menuType: 'Dinner',
+      description: 'Overnight curated dinner & supper menu.',
+      foodItemIds: ['food-1', 'food-2'],
+      days: ['Fri', 'Sat', 'Sun'],
+      startTime: '22:00',
+      endTime: '02:00',
+      isEnabled: true,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ] as SpecialMenu[],
+  happyHourDiscounts: [
+    {
+      id: 'hh-1',
+      restaurantId: 'rest-1',
+      name: 'Afternoon Chai & Biryani Happy Hour',
+      description: '20% off signature dishes during mid-afternoon hours.',
+      targetType: 'items',
+      targetIds: ['food-1', 'food-2'],
+      discountType: 'percentage',
+      discountValue: 20,
+      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      startTime: '15:00',
+      endTime: '18:00',
+      isEnabled: true,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ] as HappyHourDiscount[],
   orders: MOCK_ORDERS,
   kitchenOrders: MOCK_KITCHEN_ORDERS,
   deliveries: MOCK_DELIVERIES,
@@ -923,23 +1015,416 @@ export const usePlatformStore = create<PlatformState>()(
       },
 
       updateFoodItem: (id, patch) => {
-        set((state) => ({
-          foodItems: state.foodItems.map((f) =>
-            f.id === id ? { ...f, ...patch, updatedAt: new Date().toISOString() } : f
-          ),
-        }));
+        set((state) => {
+          const nextFoodItems = state.foodItems.map((f) =>
+            f.id === id
+              ? {
+                  ...f,
+                  ...patch,
+                  isFeatured: patch.isAvailable === false ? false : (patch.isFeatured ?? f.isFeatured),
+                  updatedAt: new Date().toISOString(),
+                }
+              : f
+          );
+          const nowIso = new Date().toISOString();
+          const nextCombos =
+            patch.isAvailable === false
+              ? state.comboMeals.map((c) =>
+                  c.status === 'active' && c.items.some((ci) => ci.foodItemId === id)
+                    ? { ...c, status: 'inactive' as const, updatedAt: nowIso }
+                    : c
+                )
+              : state.comboMeals;
+          return { foodItems: nextFoodItems, comboMeals: nextCombos };
+        });
       },
 
       deleteFoodItem: (id) => {
-        set((state) => ({ foodItems: state.foodItems.filter((f) => f.id !== id) }));
+        const nowIso = new Date().toISOString();
+        set((state) => ({
+          foodItems: state.foodItems.filter((f) => f.id !== id),
+          comboMeals: state.comboMeals.map((c) =>
+            c.items.some((ci) => ci.foodItemId === id)
+              ? {
+                  ...c,
+                  items: c.items.filter((ci) => ci.foodItemId !== id),
+                  status: 'inactive' as const,
+                  updatedAt: nowIso,
+                }
+              : c
+          ),
+          specialMenus: state.specialMenus.map((m) =>
+            m.foodItemIds.includes(id)
+              ? {
+                  ...m,
+                  foodItemIds: m.foodItemIds.filter((fid) => fid !== id),
+                  updatedAt: nowIso,
+                }
+              : m
+          ),
+        }));
       },
 
       toggleFoodAvailability: (id) => {
+        const nowIso = new Date().toISOString();
+        set((state) => {
+          let becameUnavailable = false;
+          const nextFoodItems = state.foodItems.map((f) => {
+            if (f.id !== id) return f;
+            const nextAvailable = !f.isAvailable;
+            if (!nextAvailable) becameUnavailable = true;
+            return {
+              ...f,
+              isAvailable: nextAvailable,
+              isFeatured: nextAvailable ? f.isFeatured : false,
+              updatedAt: nowIso,
+            };
+          });
+          const nextCombos = becameUnavailable
+            ? state.comboMeals.map((c) =>
+                c.status === 'active' && c.items.some((ci) => ci.foodItemId === id)
+                  ? { ...c, status: 'inactive' as const, updatedAt: nowIso }
+                  : c
+              )
+            : state.comboMeals;
+          return { foodItems: nextFoodItems, comboMeals: nextCombos };
+        });
+      },
+
+      addComboMeal: (combo) => {
+        const restaurantItems = get().foodItems.filter((f) => f.restaurantId === combo.restaurantId);
+        if (!combo.name.trim()) {
+          return { ok: false, message: 'Combo name is required.' };
+        }
+        if (combo.items.length < 2) {
+          return { ok: false, message: 'Select at least 2 menu items for a combo meal.' };
+        }
+        let originalPrice = 0;
+        for (const ci of combo.items) {
+          const item = restaurantItems.find((f) => f.id === ci.foodItemId);
+          if (!item) return { ok: false, message: 'One or more selected menu items were not found.' };
+          if (!Number.isFinite(ci.quantity) || ci.quantity < 1) {
+            return { ok: false, message: `Quantity for "${item.name}" must be at least 1.` };
+          }
+          if (combo.status === 'active' && !item.isAvailable) {
+            return {
+              ok: false,
+              message: `Unavailable item "${item.name}" cannot be included in an active combo.`,
+            };
+          }
+          originalPrice += item.price * Math.round(ci.quantity);
+        }
+        if (!Number.isFinite(combo.sellingPrice) || combo.sellingPrice <= 0) {
+          return { ok: false, message: 'Combo selling price must be greater than ₹0.' };
+        }
+        if (combo.sellingPrice > originalPrice) {
+          return {
+            ok: false,
+            message: `Selling price cannot exceed the combined price (₹${originalPrice}).`,
+          };
+        }
+        const now = new Date().toISOString();
+        const created: ComboMeal = {
+          ...combo,
+          name: combo.name.trim(),
+          description: combo.description.trim() || 'Curated value combo meal.',
+          items: combo.items.map((ci) => ({ ...ci, quantity: Math.round(ci.quantity) })),
+          sellingPrice: Math.round(combo.sellingPrice),
+          id: generateId('combo-'),
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({ comboMeals: [created, ...state.comboMeals] }));
+        return { ok: true, message: `Created combo "${created.name}"!`, data: created };
+      },
+
+      updateComboMeal: (id, patch) => {
+        const existing = get().comboMeals.find((c) => c.id === id);
+        if (!existing) return { ok: false, message: 'Combo meal not found.' };
+        const merged: ComboMeal = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+        const restaurantItems = get().foodItems.filter((f) => f.restaurantId === existing.restaurantId);
+        if (!merged.name.trim()) {
+          return { ok: false, message: 'Combo name is required.' };
+        }
+        if (merged.items.length < 2) {
+          return { ok: false, message: 'Select at least 2 menu items for a combo meal.' };
+        }
+        let originalPrice = 0;
+        for (const ci of merged.items) {
+          const item = restaurantItems.find((f) => f.id === ci.foodItemId);
+          if (!item) return { ok: false, message: 'One or more selected menu items were not found.' };
+          if (!Number.isFinite(ci.quantity) || ci.quantity < 1) {
+            return { ok: false, message: `Quantity for "${item.name}" must be at least 1.` };
+          }
+          if (merged.status === 'active' && !item.isAvailable) {
+            return {
+              ok: false,
+              message: `Unavailable item "${item.name}" cannot be included in an active combo.`,
+            };
+          }
+          originalPrice += item.price * Math.round(ci.quantity);
+        }
+        if (!Number.isFinite(merged.sellingPrice) || merged.sellingPrice <= 0) {
+          return { ok: false, message: 'Combo selling price must be greater than ₹0.' };
+        }
+        if (merged.sellingPrice > originalPrice) {
+          return {
+            ok: false,
+            message: `Selling price cannot exceed the combined price (₹${originalPrice}).`,
+          };
+        }
         set((state) => ({
-          foodItems: state.foodItems.map((f) =>
-            f.id === id ? { ...f, isAvailable: !f.isAvailable, updatedAt: new Date().toISOString() } : f
+          comboMeals: state.comboMeals.map((c) =>
+            c.id === id
+              ? {
+                  ...merged,
+                  name: merged.name.trim(),
+                  description: merged.description.trim() || 'Curated value combo meal.',
+                  items: merged.items.map((ci) => ({ ...ci, quantity: Math.round(ci.quantity) })),
+                  sellingPrice: Math.round(merged.sellingPrice),
+                }
+              : c
           ),
         }));
+        return { ok: true, message: `Updated combo "${merged.name.trim()}"!` };
+      },
+
+      deleteComboMeal: (id) => {
+        set((state) => ({ comboMeals: state.comboMeals.filter((c) => c.id !== id) }));
+      },
+
+      toggleComboMealStatus: (id) => {
+        const combo = get().comboMeals.find((c) => c.id === id);
+        if (!combo) return { ok: false, message: 'Combo meal not found.' };
+        const nextStatus = combo.status === 'active' ? 'inactive' : 'active';
+        if (nextStatus === 'active') {
+          if (combo.items.length < 2) {
+            return { ok: false, message: 'Combo must include at least 2 menu items to activate.' };
+          }
+          for (const ci of combo.items) {
+            const item = get().foodItems.find((f) => f.id === ci.foodItemId);
+            if (!item || !item.isAvailable) {
+              return {
+                ok: false,
+                message: `Cannot activate combo while "${item?.name ?? 'an included item'}" is unavailable.`,
+              };
+            }
+          }
+        }
+        set((state) => ({
+          comboMeals: state.comboMeals.map((c) =>
+            c.id === id ? { ...c, status: nextStatus, updatedAt: new Date().toISOString() } : c
+          ),
+        }));
+        return {
+          ok: true,
+          message: `Combo "${combo.name}" marked ${nextStatus}.`,
+        };
+      },
+
+      addSpecialMenu: (menu) => {
+        const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (!menu.name.trim()) {
+          return { ok: false, message: 'Special menu name is required.' };
+        }
+        if (menu.foodItemIds.length === 0) {
+          return { ok: false, message: 'Select at least 1 menu item for the special menu.' };
+        }
+        if (menu.days.length === 0) {
+          return { ok: false, message: 'Select at least 1 applicable weekday.' };
+        }
+        if (!timeRe.test(menu.startTime) || !timeRe.test(menu.endTime)) {
+          return { ok: false, message: 'Enter valid start and end times (HH:mm).' };
+        }
+        if (menu.startTime === menu.endTime) {
+          return { ok: false, message: 'Start time and end time cannot be identical.' };
+        }
+        const now = new Date().toISOString();
+        const created: SpecialMenu = {
+          ...menu,
+          name: menu.name.trim(),
+          description: menu.description?.trim() || undefined,
+          id: generateId('smenu-'),
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({ specialMenus: [created, ...state.specialMenus] }));
+        return { ok: true, message: `Created special menu "${created.name}"!`, data: created };
+      },
+
+      updateSpecialMenu: (id, patch) => {
+        const existing = get().specialMenus.find((m) => m.id === id);
+        if (!existing) return { ok: false, message: 'Special menu not found.' };
+        const merged: SpecialMenu = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+        const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (!merged.name.trim()) {
+          return { ok: false, message: 'Special menu name is required.' };
+        }
+        if (merged.foodItemIds.length === 0) {
+          return { ok: false, message: 'Select at least 1 menu item for the special menu.' };
+        }
+        if (merged.days.length === 0) {
+          return { ok: false, message: 'Select at least 1 applicable weekday.' };
+        }
+        if (!timeRe.test(merged.startTime) || !timeRe.test(merged.endTime)) {
+          return { ok: false, message: 'Enter valid start and end times (HH:mm).' };
+        }
+        if (merged.startTime === merged.endTime) {
+          return { ok: false, message: 'Start time and end time cannot be identical.' };
+        }
+        set((state) => ({
+          specialMenus: state.specialMenus.map((m) =>
+            m.id === id
+              ? {
+                  ...merged,
+                  name: merged.name.trim(),
+                  description: merged.description?.trim() || undefined,
+                }
+              : m
+          ),
+        }));
+        return { ok: true, message: `Updated special menu "${merged.name.trim()}"!` };
+      },
+
+      deleteSpecialMenu: (id) => {
+        set((state) => ({ specialMenus: state.specialMenus.filter((m) => m.id !== id) }));
+      },
+
+      toggleSpecialMenuEnabled: (id) => {
+        const existing = get().specialMenus.find((m) => m.id === id);
+        if (!existing) return { ok: false, message: 'Special menu not found.' };
+        const nextEnabled = !existing.isEnabled;
+        set((state) => ({
+          specialMenus: state.specialMenus.map((m) =>
+            m.id === id ? { ...m, isEnabled: nextEnabled, updatedAt: new Date().toISOString() } : m
+          ),
+        }));
+        return {
+          ok: true,
+          message: `Special menu "${existing.name}" ${nextEnabled ? 'enabled' : 'disabled'}.`,
+        };
+      },
+
+      addHappyHourDiscount: (discount) => {
+        const candidate = {
+          ...discount,
+          name: discount.name.trim(),
+          description: discount.description?.trim() || undefined,
+        };
+        const err = validateHappyHourDiscount(
+          candidate,
+          get().happyHourDiscounts ?? [],
+          get().foodItems
+        );
+        if (err) return { ok: false, message: err };
+        const now = new Date().toISOString();
+        const created: HappyHourDiscount = {
+          ...candidate,
+          id: generateId('hh-'),
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({
+          happyHourDiscounts: [created, ...(state.happyHourDiscounts ?? [])],
+        }));
+        return { ok: true, message: `Created Happy Hour discount "${created.name}"!`, data: created };
+      },
+
+      updateHappyHourDiscount: (id, patch) => {
+        const current = get().happyHourDiscounts ?? [];
+        const existing = current.find((d) => d.id === id);
+        if (!existing) return { ok: false, message: 'Happy Hour discount not found.' };
+        const merged = {
+          ...existing,
+          ...patch,
+          name: (patch.name ?? existing.name).trim(),
+          description: (patch.description ?? existing.description)?.trim() || undefined,
+        };
+        const err = validateHappyHourDiscount(merged, current, get().foodItems);
+        if (err) return { ok: false, message: err };
+        set((state) => ({
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).map((d) =>
+            d.id === id ? { ...merged, updatedAt: new Date().toISOString() } : d
+          ),
+        }));
+        return { ok: true, message: `Updated Happy Hour discount "${merged.name}"!` };
+      },
+
+      deleteHappyHourDiscount: (id) => {
+        set((state) => ({
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).filter((d) => d.id !== id),
+        }));
+      },
+
+      toggleHappyHourDiscountEnabled: (id) => {
+        const current = get().happyHourDiscounts ?? [];
+        const existing = current.find((d) => d.id === id);
+        if (!existing) return { ok: false, message: 'Happy Hour discount not found.' };
+        const nextEnabled = !existing.isEnabled;
+        if (nextEnabled) {
+          const err = validateHappyHourDiscount(
+            { ...existing, isEnabled: true },
+            current,
+            get().foodItems
+          );
+          if (err) return { ok: false, message: err };
+        }
+        set((state) => ({
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).map((d) =>
+            d.id === id ? { ...d, isEnabled: nextEnabled, updatedAt: new Date().toISOString() } : d
+          ),
+        }));
+        return {
+          ok: true,
+          message: `Happy Hour discount "${existing.name}" ${nextEnabled ? 'enabled' : 'disabled'}.`,
+        };
+      },
+
+      toggleFoodFeatured: (id) => {
+        const item = get().foodItems.find((f) => f.id === id);
+        if (!item) return { ok: false, message: 'Menu item not found.' };
+        const nextFeatured = !item.isFeatured;
+        if (nextFeatured && !item.isAvailable) {
+          return {
+            ok: false,
+            message: `Cannot feature "${item.name}" while it is unavailable.`,
+          };
+        }
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id
+              ? {
+                  ...f,
+                  isFeatured: nextFeatured,
+                  featuredPriority: nextFeatured ? f.featuredPriority ?? 1 : f.featuredPriority,
+                  updatedAt: new Date().toISOString(),
+                }
+              : f
+          ),
+        }));
+        return {
+          ok: true,
+          message: nextFeatured
+            ? `${item.name} marked as Featured!`
+            : `${item.name} removed from Featured items.`,
+        };
+      },
+
+      updateFoodFeaturedPriority: (id, priority) => {
+        if (!Number.isFinite(priority) || priority < 1 || priority > 99) {
+          return { ok: false, message: 'Display priority must be between 1 and 99.' };
+        }
+        const rounded = Math.round(priority);
+        const item = get().foodItems.find((f) => f.id === id);
+        if (!item) return { ok: false, message: 'Menu item not found.' };
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id
+              ? { ...f, featuredPriority: rounded, updatedAt: new Date().toISOString() }
+              : f
+          ),
+        }));
+        return { ok: true, message: `Updated ${item.name} featured priority to #${rounded}.` };
       },
 
       updateFoodAvailabilitySchedule: (id, schedule) => {
@@ -978,7 +1463,20 @@ export const usePlatformStore = create<PlatformState>()(
       },
 
       deleteCategory: (id) => {
-        set((state) => ({ categories: state.categories.filter((c) => c.id !== id) }));
+        const nowIso = new Date().toISOString();
+        set((state) => ({
+          categories: state.categories.filter((c) => c.id !== id),
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).map((d) =>
+            d.targetType === 'categories' && d.targetIds.includes(id)
+              ? {
+                  ...d,
+                  targetIds: d.targetIds.filter((tid) => tid !== id),
+                  isEnabled: d.targetIds.filter((tid) => tid !== id).length > 0 ? d.isEnabled : false,
+                  updatedAt: nowIso,
+                }
+              : d
+          ),
+        }));
       },
 
       updateInventoryQuantity: (id, delta) => {
@@ -1302,21 +1800,32 @@ export const usePlatformStore = create<PlatformState>()(
 
       toggleUserActive: (userId, actorId) => {
         const target = get().users.find((u) => u.id === userId);
-        if (!target) return;
+        if (!target) return { ok: false, message: 'User account not found.' };
+        if (userId === actorId && target.isActive) {
+          return { ok: false, message: 'You cannot suspend your own administrator account.' };
+        }
+        const nextActive = !target.isActive;
+        const nextStatus: User['accountStatus'] = nextActive ? 'active' : 'suspended';
         set((state) => ({
-          users: state.users.map((u) => (u.id === userId ? { ...u, isActive: !u.isActive } : u)),
+          users: state.users.map((u) =>
+            u.id === userId ? { ...u, isActive: nextActive, accountStatus: nextStatus } : u
+          ),
           auditLogs: [
             createAudit(
               actorId,
               state.users,
-              target.isActive ? 'SUSPENDED_USER' : 'ACTIVATED_USER',
+              nextActive ? 'ACTIVATED_USER' : 'SUSPENDED_USER',
               'User',
               userId,
-              `${target.isActive ? 'Suspended' : 'Activated'} account ${target.email}`
+              `${nextActive ? 'Reactivated' : 'Suspended'} demo account ${target.email}`
             ),
             ...state.auditLogs,
           ],
         }));
+        return {
+          ok: true,
+          message: `${target.name} has been ${nextActive ? 'reactivated' : 'suspended'}.`,
+        };
       },
 
       verifyRestaurant: (restaurantId, verified, actorId) => {
@@ -1466,6 +1975,38 @@ export const usePlatformStore = create<PlatformState>()(
               : t
           ),
         }));
+      },
+
+      escalateTicket: (ticketId, reason) => {
+        const trimmed = reason.trim();
+        if (!trimmed) {
+          return { ok: false, message: 'Escalation reason is required.' };
+        }
+        const existing = get().supportTickets.find((t) => t.id === ticketId);
+        if (!existing) {
+          return { ok: false, message: 'Ticket not found.' };
+        }
+        if (existing.isEscalated) {
+          return { ok: false, message: 'Ticket is already escalated.' };
+        }
+        if (existing.status === 'resolved' || existing.status === 'closed') {
+          return { ok: false, message: 'Resolved or closed tickets cannot be escalated.' };
+        }
+        const now = new Date().toISOString();
+        set((state) => ({
+          supportTickets: state.supportTickets.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  isEscalated: true,
+                  escalationReason: trimmed,
+                  escalatedAt: now,
+                  updatedAt: now,
+                }
+              : t
+          ),
+        }));
+        return { ok: true, message: `Ticket ${existing.ticketNumber} escalated.` };
       },
 
       assignTicket: (ticketId, staffName) => {

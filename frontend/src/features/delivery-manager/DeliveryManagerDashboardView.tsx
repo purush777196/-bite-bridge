@@ -53,6 +53,7 @@ export function DeliveryManagerDashboardView() {
 
   const unassignedDeliveries = deliveries.filter((d) => !d.deliveryPartnerId && d.status !== 'delivered');
   const activeDeliveries = deliveries.filter((d) => ['assigned', 'accepted', 'picked_up', 'out_for_delivery'].includes(d.status));
+  const completedDeliveries = deliveries.filter((d) => d.status === 'delivered');
   const issueDeliveries = deliveries.filter((d) => (d.issueReported && !d.issueReported.resolved) || d.status === 'failed');
   const onlinePartners = deliveryPartners.filter((p) => p.isOnline);
 
@@ -152,6 +153,33 @@ export function DeliveryManagerDashboardView() {
         <KPICard title="SLA Alerts" value={issueDeliveries.length} subtitle="Delayed or issues" icon={<AlertTriangle className="h-5 w-5" />} accent="navy" />
       </div>
 
+      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+        <KPICard
+          title="Total Deliveries"
+          value={deliveries.length}
+          subtitle="All tracked orders"
+          icon={<Truck className="h-4 w-4" />}
+          accent="navy"
+          className="p-4"
+        />
+        <KPICard
+          title="Pending / Unassigned"
+          value={unassignedDeliveries.length}
+          subtitle="Awaiting rider"
+          icon={<UserCheck className="h-4 w-4" />}
+          accent="orange"
+          className="p-4"
+        />
+        <KPICard
+          title="Completed Deliveries"
+          value={completedDeliveries.length}
+          subtitle="Delivered orders"
+          icon={<Bike className="h-4 w-4" />}
+          accent="green"
+          className="p-4"
+        />
+      </div>
+
       {activeTab === 'dispatch' && (
         <div className="space-y-6">
           {/* Simulated Live Tracking Map */}
@@ -181,6 +209,38 @@ export function DeliveryManagerDashboardView() {
             </div>
           </div>
 
+          {/* Pending Assignment Queue */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+              Pending Assignment Queue ({unassignedDeliveries.length})
+            </h2>
+            {unassignedDeliveries.length === 0 ? (
+              <EmptyState
+                title="No pending deliveries"
+                description="All active deliveries currently have a rider assigned."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {unassignedDeliveries.map((d) => (
+                  <div
+                    key={d.id}
+                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {d.orderNumber}
+                      </span>
+                      <StatusBadge status={d.status} />
+                    </div>
+                    <p className="mt-1.5 truncate text-xs text-slate-600 dark:text-slate-300">
+                      {d.restaurantAddress.label} → {d.customerAddress.label}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <DataTable
             data={deliveries}
             columns={columns}
@@ -188,27 +248,154 @@ export function DeliveryManagerDashboardView() {
             searchPlaceholder="Search order number..."
             searchFilter={(d, q) => d.orderNumber.toLowerCase().includes(q)}
           />
+
+          {/* Available Riders */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+              Available Riders ({onlinePartners.length})
+            </h2>
+            {onlinePartners.length === 0 ? (
+              <EmptyState
+                title="No riders available"
+                description="All delivery partners are currently offline."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {onlinePartners.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {getPartnerName(p.id)}
+                      </p>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        {p.currentZone ?? 'Bangalore Central'}
+                      </p>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                      Online
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
       {activeTab === 'partners' && (
-        <div className="grid gap-4 md:grid-cols-3">
-          {deliveryPartners.map((p) => (
-            <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-heading text-base font-bold">{getPartnerName(p.id)}</h3>
-                  <p className="text-xs text-slate-500">{p.vehicleType.toUpperCase()} • {p.vehicleNumber}</p>
+        deliveryPartners.length === 0 ? (
+          <EmptyState
+            title="No delivery partners"
+            description="Registered riders will appear here once onboarded."
+          />
+        ) : (
+          <div className="grid gap-4 md:grid-cols-3">
+            {deliveryPartners.map((p) => {
+              const activeCount = activeDeliveries.filter((d) => d.deliveryPartnerId === p.id).length;
+              const workload =
+                activeCount >= 3
+                  ? { label: 'High', cls: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400' }
+                  : activeCount === 2
+                    ? { label: 'Medium', cls: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' }
+                    : { label: 'Low', cls: 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-500/15' };
+              return (
+                <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-heading text-base font-bold">{getPartnerName(p.id)}</h3>
+                      <p className="text-xs text-slate-500">{p.vehicleType.toUpperCase()} • {p.vehicleNumber}</p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusBadge status={p.isOnline ? 'online' : 'offline'} />
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${workload.cls}`}>
+                        {workload.label} Workload
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                    <p>Active Deliveries: <span className="font-bold text-slate-900 dark:text-white">{activeCount}</span></p>
+                    <p>Zone: {p.currentZone}</p>
+                    <p>Rating: {p.rating} ★ • {p.completedDeliveries} completed</p>
+                    <p>Lifetime Earnings: {formatCurrency(p.earnings)}</p>
+                  </div>
                 </div>
-                <StatusBadge status={p.isOnline ? 'online' : 'offline'} />
-              </div>
-              <div className="mt-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                <p>Zone: {p.currentZone}</p>
-                <p>Rating: {p.rating} ★ • {p.completedDeliveries} completed</p>
-                <p>Lifetime Earnings: {formatCurrency(p.earnings)}</p>
-              </div>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {activeTab === 'partners' && (
+        <div className="mt-6 rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+            Rider Performance Scorecard
+          </h2>
+          {deliveryPartners.length === 0 ? (
+            <EmptyState
+              title="No rider performance data"
+              description="Performance scorecards will appear once riders are registered."
+            />
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {deliveryPartners.map((p) => {
+                const riderDeliveries = deliveries.filter((d) => d.deliveryPartnerId === p.id);
+                const assigned = riderDeliveries.length;
+                const completed = riderDeliveries.filter((d) => d.status === 'delivered').length;
+                const failed = riderDeliveries.filter((d) => d.status === 'failed').length;
+                const completionRate = assigned > 0 ? Math.round((completed / assigned) * 100) : 0;
+                const durations = riderDeliveries
+                  .filter((d) => d.pickedUpAt && d.deliveredAt)
+                  .map((d) =>
+                    Math.max(
+                      0,
+                      Math.round((new Date(d.deliveredAt!).getTime() - new Date(d.pickedUpAt!).getTime()) / 60000)
+                    )
+                  );
+                const avgDuration =
+                  durations.length > 0
+                    ? `${Math.round(durations.reduce((a, b) => a + b, 0) / durations.length)} min`
+                    : 'N/A';
+
+                return (
+                  <div
+                    key={`score-${p.id}`}
+                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {getPartnerName(p.id)}
+                      </h3>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                        {completionRate}%
+                      </span>
+                    </div>
+                    <div className="mt-3 grid grid-cols-4 gap-1.5 text-center text-[11px]">
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Assigned</p>
+                        <p className="font-heading font-bold text-slate-900 dark:text-white">{assigned}</p>
+                      </div>
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Done</p>
+                        <p className="font-heading font-bold text-[#16A34A]">{completed}</p>
+                      </div>
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Failed</p>
+                        <p className="font-heading font-bold text-rose-600">{failed}</p>
+                      </div>
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Avg Time</p>
+                        <p className="font-heading font-bold text-slate-900 dark:text-white">{avgDuration}</p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -358,9 +545,90 @@ export function DeliveryManagerDashboardView() {
       )}
 
       {activeTab === 'analytics' && (
-        <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-4 font-heading text-base font-bold">Average Delivery Time by Zone (Minutes)</h2>
-          <OrdersBarChart data={ZONE_CHART} color="#F97316" height={280} />
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Delivery Status Distribution</h2>
+            {deliveries.length === 0 ? (
+              <EmptyState
+                title="No delivery records"
+                description="Status distribution will appear once deliveries are recorded."
+              />
+            ) : (
+              <OrdersBarChart
+                data={[
+                  { label: 'Pending', orders: unassignedDeliveries.length },
+                  { label: 'In Transit', orders: activeDeliveries.length },
+                  { label: 'Delivered', orders: deliveries.filter((d) => d.status === 'delivered').length },
+                  { label: 'Failed', orders: deliveries.filter((d) => d.status === 'failed').length },
+                ]}
+                color="#F97316"
+                height={240}
+              />
+            )}
+          </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Average Delivery Time by Zone (Minutes)</h2>
+            <OrdersBarChart data={ZONE_CHART} color="#F97316" height={280} />
+          </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Delivery Zone Performance</h2>
+            {deliveryZones.length === 0 ? (
+              <EmptyState
+                title="No delivery zones"
+                description="Add delivery zones to track zone-level performance."
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {deliveryZones.map((zone) => {
+                  const zoneDeliveries = deliveries.filter(
+                    (d) =>
+                      zone.pincodes.includes(d.customerAddress.pincode) ||
+                      zone.pincodes.includes(d.restaurantAddress.pincode)
+                  );
+                  const total = zoneDeliveries.length;
+                  const completed = zoneDeliveries.filter((d) => d.status === 'delivered').length;
+                  const failed = zoneDeliveries.filter((d) => d.status === 'failed').length;
+                  const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+                  return (
+                    <div
+                      key={zone.id}
+                      className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {zone.name}
+                        </h3>
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                          {completionRate}%
+                        </span>
+                      </div>
+                      {total === 0 ? (
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                          No delivery data for this zone yet.
+                        </p>
+                      ) : (
+                        <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Total</p>
+                            <p className="font-heading font-bold text-slate-900 dark:text-white">{total}</p>
+                          </div>
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Done</p>
+                            <p className="font-heading font-bold text-[#16A34A]">{completed}</p>
+                          </div>
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Failed</p>
+                            <p className="font-heading font-bold text-rose-600">{failed}</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

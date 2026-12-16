@@ -20,6 +20,7 @@ export interface User {
   role: UserRole;
   avatar?: string;
   isActive: boolean;
+  accountStatus?: 'active' | 'suspended' | 'inactive';
   createdAt: string;
   lastLoginAt?: string;
   preferences?: UserPreferences;
@@ -110,6 +111,28 @@ export interface AvailabilitySchedule {
   endTime: string;
 }
 
+export type DietaryLabel =
+  | 'Vegetarian'
+  | 'Non-Vegetarian'
+  | 'Vegan'
+  | 'Eggless'
+  | 'Gluten-Free'
+  | 'Dairy-Free'
+  | 'Jain Food';
+
+export type FoodAllergen =
+  | 'Milk'
+  | 'Eggs'
+  | 'Peanuts'
+  | 'Tree Nuts'
+  | 'Wheat'
+  | 'Soy'
+  | 'Fish'
+  | 'Shellfish'
+  | 'Sesame';
+
+export type AllergenInfoStatus = 'declared' | 'not_provided';
+
 export interface FoodItem {
   id: string;
   restaurantId: string;
@@ -121,11 +144,16 @@ export interface FoodItem {
   image: string;
   images?: string[];
   isVeg: boolean;
+  dietaryLabels?: DietaryLabel[];
   isAvailable: boolean;
+  isFeatured?: boolean;
+  featuredPriority?: number;
   availabilitySchedule?: AvailabilitySchedule;
   preparationTime: number;
   calories?: number;
   allergens?: string[];
+  allergenInfoStatus?: AllergenInfoStatus;
+  crossContaminationWarning?: string;
   tags: string[];
   customizations?: FoodCustomization[];
   rating: number;
@@ -149,6 +177,67 @@ export interface CustomizationOption {
   price: number;
   isDefault?: boolean;
   isAvailable?: boolean;
+}
+
+export interface ComboMealItem {
+  foodItemId: string;
+  quantity: number;
+}
+
+export interface ComboMeal {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description: string;
+  image: string;
+  items: ComboMealItem[];
+  sellingPrice: number;
+  status: 'active' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SpecialMenuType =
+  | 'Breakfast'
+  | 'Lunch'
+  | 'Evening Snacks'
+  | 'Dinner'
+  | 'Custom';
+
+export interface SpecialMenu {
+  id: string;
+  restaurantId: string;
+  name: string;
+  menuType: SpecialMenuType;
+  description?: string;
+  foodItemIds: string[];
+  days: Weekday[];
+  startTime: string;
+  endTime: string;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type HappyHourTargetType = 'items' | 'categories';
+export type HappyHourDiscountType = 'percentage' | 'fixed';
+export type HappyHourStatus = 'Active' | 'Upcoming' | 'Expired' | 'Disabled';
+
+export interface HappyHourDiscount {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description?: string;
+  targetType: HappyHourTargetType;
+  targetIds: string[];
+  discountType: HappyHourDiscountType;
+  discountValue: number;
+  days: Weekday[];
+  startTime: string;
+  endTime: string;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CartItem {
@@ -407,6 +496,9 @@ export interface SupportTicket {
   assignedAt?: string;
   resolvedAt?: string;
   resolution?: string;
+  isEscalated?: boolean;
+  escalationReason?: string;
+  escalatedAt?: string;
   messages: TicketMessage[];
   relatedOrderId?: string;
   relatedRestaurantId?: string;

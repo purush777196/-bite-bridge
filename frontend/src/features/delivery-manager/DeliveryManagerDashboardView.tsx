@@ -49,6 +49,7 @@ export function DeliveryManagerDashboardView() {
 
   const [activeTab, setActiveTab] = useState('dispatch');
   const [selectedPartnerMap, setSelectedPartnerMap] = useState<Record<string, string>>({});
+  const [selectedTrendPartnerId, setSelectedTrendPartnerId] = useState<string>(deliveryPartners[0]?.id ?? '');
   const [newZone, setNewZone] = useState({ name: '', city: 'Bangalore', pincodes: '560001', baseFee: 30, estimatedTime: 25 });
   const [autoAssign, setAutoAssign] = useState(settings.autoAssignDelivery);
 
@@ -756,6 +757,52 @@ export function DeliveryManagerDashboardView() {
                     </div>
                   ))}
               </div>
+            )}
+          </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-heading text-base font-bold">Rider 7-Day Completion Trend</h2>
+              {deliveryPartners.length > 0 && (
+                <select
+                  value={selectedTrendPartnerId || deliveryPartners[0]?.id || ''}
+                  onChange={(e) => setSelectedTrendPartnerId(e.target.value)}
+                  aria-label="Select rider for completion trend"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  {deliveryPartners.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {getPartnerName(p.id)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            {deliveryPartners.length === 0 ? (
+              <EmptyState
+                title="No riders available"
+                description="Completion trends will appear once riders are registered."
+              />
+            ) : (
+              (() => {
+                const targetPartnerId = selectedTrendPartnerId || deliveryPartners[0]?.id || '';
+                const today = new Date();
+                const days = Array.from({ length: 7 }, (_, i) => {
+                  const d = new Date(today);
+                  d.setDate(today.getDate() - (6 - i));
+                  const key = d.toISOString().slice(0, 10);
+                  const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                  return { key, label, orders: 0 };
+                });
+                deliveries.forEach((del) => {
+                  if (del.deliveryPartnerId !== targetPartnerId || del.status !== 'delivered' || !del.deliveredAt) return;
+                  const ms = Date.parse(del.deliveredAt);
+                  if (Number.isNaN(ms)) return;
+                  const dateKey = new Date(ms).toISOString().slice(0, 10);
+                  const bucket = days.find((b) => b.key === dateKey);
+                  if (bucket) bucket.orders += 1;
+                });
+                return <OrdersBarChart data={days.map(({ label, orders }) => ({ label, orders }))} color="#16A34A" height={240} />;
+              })()
             )}
           </div>
         </div>

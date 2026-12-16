@@ -10,6 +10,7 @@ import {
   Download,
   Edit3,
   IndianRupee,
+  Layers,
   LayoutDashboard,
   MessageSquare,
   Package,
@@ -31,6 +32,7 @@ import { Modal } from '@/components/ui/Modal';
 import { OrdersBarChart, RevenueAreaChart } from '@/components/charts/Charts';
 import { MenuScheduleModal, formatAvailabilitySchedule } from './MenuScheduleModal';
 import { BulkPriceUpdateModal } from './BulkPriceUpdateModal';
+import { ManageAddonsModal } from './ManageAddonsModal';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { FoodItem, Order } from '@/types';
@@ -65,6 +67,7 @@ export function RestaurantDashboardView() {
     toggleFoodAvailability,
     updateFoodAvailabilitySchedule,
     bulkUpdateFoodPrices,
+    updateFoodCustomizations,
     addCategory,
     deleteCategory,
     updateInventoryQuantity,
@@ -89,6 +92,7 @@ export function RestaurantDashboardView() {
   const [scheduleItemId, setScheduleItemId] = useState<string | null>(null);
   const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([]);
   const [bulkPriceModalOpen, setBulkPriceModalOpen] = useState(false);
+  const [addonsItemId, setAddonsItemId] = useState<string | null>(null);
   const [itemForm, setItemForm] = useState({
     name: '',
     description: '',
@@ -526,27 +530,35 @@ export function RestaurantDashboardView() {
                       <CalendarClock className="h-3.5 w-3.5 shrink-0" />
                       {formatAvailabilitySchedule(schedule)}
                     </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setScheduleItemId(item.id)}
-                        className="rounded-lg border border-orange-200 px-2.5 py-1 font-semibold text-[#F97316] transition hover:bg-orange-50 dark:border-slate-700 dark:hover:bg-slate-800"
-                      >
-                        {schedule ? 'Edit Schedule' : 'Schedule'}
-                      </button>
-                      {schedule && (
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            updateFoodAvailabilitySchedule(item.id, undefined);
-                            toast.info(`Removed availability schedule for ${item.name}`);
-                          }}
-                          className="rounded-lg border border-rose-200 px-2 py-1 font-semibold text-rose-600 transition hover:bg-rose-50 dark:border-rose-900/40 dark:hover:bg-rose-950/30"
+                          onClick={() => setAddonsItemId(item.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 transition hover:border-[#F97316] hover:text-[#F97316] dark:border-slate-700 dark:text-slate-200"
                         >
-                          Remove
+                          <Layers className="h-3.5 w-3.5" />
+                          Manage Addons ({(item.customizations ?? []).reduce((s, g) => s + g.options.length, 0)})
                         </button>
-                      )}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => setScheduleItemId(item.id)}
+                          className="rounded-lg border border-orange-200 px-2.5 py-1 font-semibold text-[#F97316] transition hover:bg-orange-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                        >
+                          {schedule ? 'Edit Schedule' : 'Schedule'}
+                        </button>
+                        {schedule && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateFoodAvailabilitySchedule(item.id, undefined);
+                              toast.info(`Removed availability schedule for ${item.name}`);
+                            }}
+                            className="rounded-lg border border-rose-200 px-2 py-1 font-semibold text-rose-600 transition hover:bg-rose-50 dark:border-rose-900/40 dark:hover:bg-rose-950/30"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
                   </div>
                 </div>
               );
@@ -982,6 +994,16 @@ export function RestaurantDashboardView() {
           bulkUpdateFoodPrices(updates);
           setSelectedMenuIds([]);
           toast.success(`Updated prices for ${updates.length} menu item(s)!`);
+        }}
+      />
+
+      <ManageAddonsModal
+        item={restMenu.find((m) => m.id === addonsItemId) ?? null}
+        open={Boolean(addonsItemId)}
+        onClose={() => setAddonsItemId(null)}
+        onSave={(itemId, customizations) => {
+          updateFoodCustomizations(itemId, customizations);
+          toast.success('Food addons & customizations saved!');
         }}
       />
     </DashboardLayout>

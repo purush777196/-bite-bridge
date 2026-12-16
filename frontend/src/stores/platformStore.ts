@@ -14,6 +14,7 @@ import type {
   DeliveryZone,
   FAQItem,
   FoodCategory,
+  FoodCustomization,
   FoodItem,
   InventoryItem,
   Invoice,
@@ -166,6 +167,7 @@ interface PlatformState {
   toggleFoodAvailability: (id: string) => void;
   updateFoodAvailabilitySchedule: (id: string, schedule: AvailabilitySchedule | undefined) => void;
   bulkUpdateFoodPrices: (updates: { id: string; price: number }[]) => void;
+  updateFoodCustomizations: (id: string, customizations: FoodCustomization[]) => void;
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
@@ -804,6 +806,14 @@ export const usePlatformStore = create<PlatformState>()(
         set((state) => ({
           foodItems: state.foodItems.map((f) =>
             priceMap.has(f.id) ? { ...f, price: priceMap.get(f.id)!, updatedAt: now } : f
+          ),
+        }));
+      },
+
+      updateFoodCustomizations: (id, customizations) => {
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id ? { ...f, customizations, updatedAt: new Date().toISOString() } : f
           ),
         }));
       },

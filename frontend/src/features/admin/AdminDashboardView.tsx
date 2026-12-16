@@ -27,6 +27,7 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { CategoryPieChart, RevenueAreaChart } from '@/components/charts/Charts';
 import { AdminOverviewSection } from '@/features/admin/AdminOverviewSection';
+import { AdminUsersSection } from '@/features/admin/AdminUsersSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
@@ -214,49 +215,16 @@ export function AdminDashboardView() {
       )}
 
       {activeTab === 'users' && (
-        <div className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <KPICard title="Total Users" value={users.length} subtitle="All demo accounts" icon={<Users className="h-5 w-5" />} accent="navy" />
-            <KPICard title="Active Users" value={activeUsersCount} subtitle="Enabled in demo store" icon={<Check className="h-5 w-5" />} accent="green" />
-            <KPICard title="Suspended Users" value={suspendedUsersCount} subtitle="Demo suspended status" icon={<X className="h-5 w-5" />} accent="orange" />
-          </div>
-
-          <DataTable
-            data={filteredUsers}
-            columns={userCols}
-            rowKey={(u) => u.id}
-            searchPlaceholder="Search by name or email..."
-            searchFilter={(u, q) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)}
-            toolbarExtra={
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <select
-                  value={roleFilter}
-                  onChange={(e) => setRoleFilter(e.target.value as typeof roleFilter)}
-                  aria-label="Filter by role"
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold dark:border-slate-700 dark:bg-slate-800"
-                >
-                  <option value="all">All Roles</option>
-                  {Object.entries(ROLE_LABELS).map(([role, label]) => (
-                    <option key={role} value={role}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-                  aria-label="Filter by account status"
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold dark:border-slate-700 dark:bg-slate-800"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="active">Active</option>
-                  <option value="suspended">Suspended</option>
-                  <option value="inactive">Inactive</option>
-                </select>
-              </div>
-            }
-          />
-        </div>
+        <AdminUsersSection
+          currentUserId={user?.id}
+          users={users}
+          orders={orders}
+          onToggleUserActive={(userId) => {
+            const res = toggleUserActive(userId, user?.id ?? 'user-admin-1');
+            if (res.ok) toast.success(res.message);
+            else toast.error(res.message);
+          }}
+        />
       )}
 
       {activeTab === 'customers' && (

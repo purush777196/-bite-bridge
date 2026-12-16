@@ -6,14 +6,16 @@ export async function GET(req: Request) {
   const q = searchParams.get('q')?.trim().toLowerCase() ?? '';
   const cuisine = searchParams.get('cuisine')?.trim() ?? '';
   const restaurantId = searchParams.get('restaurantId')?.trim() ?? '';
+  const minPriceRaw = searchParams.get('minPrice');
   const maxPriceRaw = searchParams.get('maxPrice');
   const minRatingRaw = searchParams.get('minRating');
   const vegOnly = searchParams.get('vegOnly') === 'true';
 
+  const minPrice = minPriceRaw ? Number(minPriceRaw) : 0;
   const maxPrice = maxPriceRaw ? Number(maxPriceRaw) : Infinity;
   const minRating = minRatingRaw ? Number(minRatingRaw) : 0;
 
-  if (Number.isNaN(maxPrice) || Number.isNaN(minRating)) {
+  if (Number.isNaN(minPrice) || Number.isNaN(maxPrice) || Number.isNaN(minRating) || minPrice < 0 || minPrice > maxPrice) {
     return NextResponse.json({ error: 'Invalid numeric filter parameter.' }, { status: 400 });
   }
 
@@ -33,7 +35,7 @@ export async function GET(req: Request) {
     if (restaurantId && f.restaurantId !== restaurantId) return false;
     if (cuisine && cuisine !== 'All' && !matchedRestIds.has(f.restaurantId)) return false;
     if (vegOnly && !f.isVeg) return false;
-    if (f.price > maxPrice) return false;
+    if (f.price < minPrice || f.price > maxPrice) return false;
     if (f.rating < minRating) return false;
     if (
       q &&

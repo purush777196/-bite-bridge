@@ -10,6 +10,11 @@ import {
   type MinimumOrderConfigInput,
   type OrderFulfillmentType,
 } from '@/utils/minimumOrder';
+import {
+  evaluateDailyOrderCapacity,
+  validateDailyCapacityConfig,
+  type DailyCapacityConfigInput,
+} from '@/utils/dailyOrderCapacity';
 
 const serverOrders = new Map<string, Order>(MOCK_ORDERS.map((o) => [o.id, { ...o }]));
 const serverRestaurants = new Map<string, Restaurant>(MOCK_RESTAURANTS.map((r) => [r.id, { ...r }]));
@@ -46,6 +51,87 @@ export function updateServerRestaurantMinimumOrder(
   };
   serverRestaurants.set(restaurantId, updated);
   return { ok: true, restaurant: updated };
+}
+
+export function getServerRestaurantDailyCapacity(
+  restaurantId: string,
+  now: Date = new Date()
+):
+  | { ok: true; restaurant: Restaurant; status: ReturnType<typeof evaluateDailyOrderCapacity> }
+  | { ok: false; status: number; error: string } {
+  const restaurant = serverRestaurants.get(restaurantId);
+  if (!restaurant) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  return {
+    ok: true,
+    restaurant,
+    status: evaluateDailyOrderCapacity(restaurant, Array.from(serverOrders.values()), now),
+  };
+}
+
+export function updateServerRestaurantDailyCapacity(
+  actorUserId: string,
+  restaurantId: string,
+  input: DailyCapacityConfigInput
+): { ok: true; restaurant: Restaurant } | { ok: false; status: number; error: string } {
+  const restaurant = serverRestaurants.get(restaurantId);
+  if (!restaurant) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  if (restaurant.ownerId !== actorUserId) {
+    return { ok: false, status: 403, error: 'Forbidden: you do not own this restaurant.' };
+  }
+  const err = validateDailyCapacityConfig(input);
+  if (err) return { ok: false, status: 400, error: err };
+
+  const updated: Restaurant = {
+    ...restaurant,
+    dailyOrderLimitEnabled: input.dailyOrderLimitEnabled,
+    maxDailyOrders: Math.round(input.maxDailyOrders),
+    updatedAt: new Date().toISOString(),
+  };
+  serverRestaurants.set(restaurantId, updated);
+  return { ok: true, restaurant: updated };
+}
+
+/**
+ * Atomically checks capacity and confirms an order in a single synchronous
+ * step so concurrent calls cannot overshoot maxDailyOrders.
+ */
+export function acceptServerOrderWithCapacity(
+  actorUserId: string,
+  orderId: string,
+  now: Date = new Date()
+): { ok: true; order: Order } | { ok: false; status: number; error: string } {
+  const order = serverOrders.get(orderId);
+  if (!order) return { ok: false, status: 404, error: 'Order not found.' };
+  const restaurant = serverRestaurants.get(order.restaurantId);
+  if (!restaurant) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  if (restaurant.ownerId !== actorUserId) {
+    return { ok: false, status: 403, error: 'Forbidden: you do not own this restaurant.' };
+  }
+  if (order.status !== 'pending') {
+    return { ok: false, status: 409, error: `Order is already in "${order.status}" state.` };
+  }
+
+  const cap = evaluateDailyOrderCapacity(restaurant, Array.from(serverOrders.values()), now);
+  if (cap.capacityReached) {
+    return {
+      ok: false,
+      status: 409,
+      error: `Daily order capacity reached (${cap.acceptedTodayCount}/${cap.maxDailyOrders} accepted today).`,
+    };
+  }
+
+  const isoNow = now.toISOString();
+  const confirmed: Order = {
+    ...order,
+    status: 'confirmed',
+    updatedAt: isoNow,
+    statusHistory: [
+      ...order.statusHistory,
+      { status: 'confirmed', timestamp: isoNow, updatedBy: actorUserId, note: 'Accepted by Restaurant' },
+    ],
+  };
+  serverOrders.set(orderId, confirmed);
+  return { ok: true, order: confirmed };
 }
 
 export function resolveCheckoutActorId(req: Request): string | null {
@@ -143,6 +229,18 @@ export function executeAtomicCheckout(
 
   const restaurant = serverRestaurants.get(restaurantId);
   if (restaurant) {
+    const capCheck = evaluateDailyOrderCapacity(
+      restaurant,
+      Array.from(serverOrders.values()),
+      new Date()
+    );
+    if (capCheck.capacityReached) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Restaurant has reached its daily order capacity (${capCheck.acceptedTodayCount}/${capCheck.maxDailyOrders}).`,
+      };
+    }
     const minCheck = evaluateMinimumOrderRequirement({
       restaurant,
       foodSubtotalBeforeExtras: subtotal,

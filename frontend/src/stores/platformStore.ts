@@ -90,6 +90,11 @@ import {
   validateMinimumOrderConfig,
   type MinimumOrderConfigInput,
 } from '@/utils/minimumOrder';
+import {
+  evaluateDailyOrderCapacity,
+  validateDailyCapacityConfig,
+  type DailyCapacityConfigInput,
+} from '@/utils/dailyOrderCapacity';
 
 export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
@@ -224,6 +229,10 @@ interface PlatformState {
   updateRestaurantMinimumOrder: (
     restaurantId: string,
     config: MinimumOrderConfigInput
+  ) => ActionResult;
+  updateRestaurantDailyCapacity: (
+    restaurantId: string,
+    config: DailyCapacityConfigInput
   ) => ActionResult;
   replyToReview: (reviewId: string, userId: string, userName: string, comment: string) => void;
 
@@ -797,6 +806,16 @@ export const usePlatformStore = create<PlatformState>()(
         if (!order) return { ok: false, message: 'Order not found.' };
         if (!VALID_ORDER_TRANSITIONS[order.status].includes('confirmed')) {
           return { ok: false, message: `Cannot accept an order in "${order.status}" state.` };
+        }
+        const restaurant = get().restaurants.find((r) => r.id === order.restaurantId);
+        if (restaurant) {
+          const cap = evaluateDailyOrderCapacity(restaurant, get().orders, new Date());
+          if (cap.capacityReached) {
+            return {
+              ok: false,
+              message: `Daily order capacity reached (${cap.acceptedTodayCount}/${cap.maxDailyOrders}). Cannot accept more orders today.`,
+            };
+          }
         }
         const now = new Date().toISOString();
         const estMinutes = Math.min(
@@ -1613,6 +1632,26 @@ export const usePlatformStore = create<PlatformState>()(
           ),
         }));
         return { ok: true, message: 'Minimum order value settings saved!' };
+      },
+
+      updateRestaurantDailyCapacity: (restaurantId, config) => {
+        const err = validateDailyCapacityConfig(config);
+        if (err) return { ok: false, message: err };
+        const exists = get().restaurants.some((r) => r.id === restaurantId);
+        if (!exists) return { ok: false, message: 'Restaurant not found.' };
+        set((state) => ({
+          restaurants: state.restaurants.map((r) =>
+            r.id === restaurantId
+              ? {
+                  ...r,
+                  dailyOrderLimitEnabled: config.dailyOrderLimitEnabled,
+                  maxDailyOrders: Math.round(config.maxDailyOrders),
+                  updatedAt: new Date().toISOString(),
+                }
+              : r
+          ),
+        }));
+        return { ok: true, message: 'Daily order capacity settings saved!' };
       },
 
       replyToReview: (reviewId, userId, userName, comment) => {

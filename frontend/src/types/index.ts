@@ -420,6 +420,9 @@ export interface SupportTicket {
   assignedAt?: string;
   resolvedAt?: string;
   resolution?: string;
+  isEscalated?: boolean;
+  escalationReason?: string;
+  escalatedAt?: string;
   messages: TicketMessage[];
   relatedOrderId?: string;
   relatedRestaurantId?: string;

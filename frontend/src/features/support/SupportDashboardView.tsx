@@ -37,6 +37,7 @@ export function SupportDashboardView() {
     supportTickets,
     faqs,
     updateTicketStatus,
+    escalateTicket,
     assignTicket,
     addTicketMessage,
     addFAQ,
@@ -47,6 +48,8 @@ export function SupportDashboardView() {
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
   const [selectedTicketId, setSelectedTicketId] = useState<string>(supportTickets[0]?.id ?? '');
   const [chatInput, setChatInput] = useState('');
+  const [showEscalateBox, setShowEscalateBox] = useState(false);
+  const [escalationReason, setEscalationReason] = useState('');
   const [faqSearch, setFaqSearch] = useState('');
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [newFaq, setNewFaq] = useState({ category: 'Orders' as FAQItem['category'], question: '', answer: '' });
@@ -151,12 +154,33 @@ export function SupportDashboardView() {
                 <div>
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
                     <div>
-                      <h2 className="font-heading text-lg font-bold">{activeTicket.subject}</h2>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-heading text-lg font-bold">{activeTicket.subject}</h2>
+                        {activeTicket.isEscalated && (
+                          <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-600 dark:bg-rose-500/15">
+                            Escalated
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-slate-500">
                         {activeTicket.customerName} ({activeTicket.customerEmail}) • {formatDateTime(activeTicket.createdAt)}
                       </p>
+                      {activeTicket.isEscalated && activeTicket.escalationReason && (
+                        <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+                          Escalation Reason: {activeTicket.escalationReason}
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      {!activeTicket.isEscalated && activeTicket.status !== 'resolved' && activeTicket.status !== 'closed' && (
+                        <button
+                          type="button"
+                          onClick={() => setShowEscalateBox((prev) => !prev)}
+                          className="rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-500/30"
+                        >
+                          Escalate
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -185,6 +209,33 @@ export function SupportDashboardView() {
                   </div>
 
                   {/* Simulated Chat Thread */}
+                  {showEscalateBox && !activeTicket.isEscalated && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/60 p-3 dark:border-rose-500/30 dark:bg-rose-500/10">
+                      <input
+                        type="text"
+                        value={escalationReason}
+                        onChange={(e) => setEscalationReason(e.target.value)}
+                        placeholder="Enter escalation reason..."
+                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = escalateTicket(activeTicket.id, escalationReason);
+                          if (res.ok) {
+                            toast.success(res.message);
+                            setEscalationReason('');
+                            setShowEscalateBox(false);
+                          } else {
+                            toast.error(res.message);
+                          }
+                        }}
+                        className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                      >
+                        Confirm Escalation
+                      </button>
+                    </div>
+                  )}
                   <div className="my-4 max-h-80 space-y-3 overflow-y-auto pr-1">
                     {activeTicket.messages.map((m) => (
                       <div

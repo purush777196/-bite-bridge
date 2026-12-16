@@ -11,6 +11,7 @@ import type {
   Delivery,
   DeliveryIssue,
   DeliveryPartner,
+  RiderAvailabilityEvent,
   DeliveryStatus,
   DeliveryZone,
   FAQItem,
@@ -112,6 +113,7 @@ interface PlatformState {
   kitchenOrders: KitchenOrder[];
   deliveries: Delivery[];
   deliveryPartners: DeliveryPartner[];
+  riderAvailabilityHistory: RiderAvailabilityEvent[];
   deliveryZones: DeliveryZone[];
   inventory: InventoryItem[];
   kitchenStaff: KitchenStaffMember[];
@@ -1577,10 +1579,23 @@ export const usePlatformStore = create<PlatformState>()(
       },
 
       togglePartnerOnline: (partnerId) => {
+        const partner = get().deliveryPartners.find((p) => p.id === partnerId);
+        if (!partner) return;
+        const nextOnline = !partner.isOnline;
+        const now = new Date().toISOString();
         set((state) => ({
           deliveryPartners: state.deliveryPartners.map((p) =>
-            p.id === partnerId ? { ...p, isOnline: !p.isOnline } : p
+            p.id === partnerId ? { ...p, isOnline: nextOnline } : p
           ),
+          riderAvailabilityHistory: [
+            {
+              id: `avail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              partnerId,
+              isOnline: nextOnline,
+              changedAt: now,
+            },
+            ...state.riderAvailabilityHistory,
+          ],
         }));
       },
 

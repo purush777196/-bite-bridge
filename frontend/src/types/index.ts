@@ -382,6 +382,13 @@ export interface DeliveryIssue {
   resolvedAt?: string;
 }
 
+export interface RiderAvailabilityEvent {
+  id: string;
+  partnerId: string;
+  isOnline: boolean;
+  changedAt: string;
+}
+
 export interface DeliveryPartner {
   id: string;
   userId: string;

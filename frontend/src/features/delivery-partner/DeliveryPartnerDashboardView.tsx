@@ -254,7 +254,12 @@ export function DeliveryPartnerDashboardView() {
                         <span className="font-heading text-lg font-bold">{del.orderNumber}</span>
                         <p className="text-xs text-slate-500">Est. {del.distance ?? 2.8} km • {del.estimatedDuration ?? 14} mins</p>
                       </div>
-                      <StatusBadge status={del.status} />
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-xl bg-emerald-50 px-3 py-1 text-xs font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                          {formatCurrency(del.earnings)}
+                        </span>
+                        <StatusBadge status={del.status} />
+                      </div>
                     </div>
 
                     <div className="grid gap-3 sm:grid-cols-2">

@@ -157,3 +157,41 @@ export function executeAtomicCheckout(
 export function listServerOrdersForCustomer(userId: string): Order[] {
   return Array.from(serverOrders.values()).filter((o) => o.customerId === userId);
 }
+
+export function getServerOrderById(orderId: string): Order | null {
+  return serverOrders.get(orderId) ?? null;
+}
+
+export function buildAuthorizedReorder(order: Order) {
+  const availableItems: Array<{
+    foodItemId: string;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    customizations: SelectedCustomization[];
+    specialInstructions?: string;
+  }> = [];
+  const unavailableNames: string[] = [];
+
+  for (const item of order.items) {
+    const liveFood = foodMap.get(item.foodItemId);
+    if (!liveFood || !liveFood.isAvailable) {
+      unavailableNames.push(item.foodItem.name);
+      continue;
+    }
+    availableItems.push({
+      foodItemId: liveFood.id,
+      name: liveFood.name,
+      quantity: item.quantity,
+      unitPrice: liveFood.price,
+      customizations: item.customizations,
+      specialInstructions: item.specialInstructions,
+    });
+  }
+
+  return {
+    restaurantId: order.restaurantId,
+    items: availableItems,
+    unavailableItems: unavailableNames,
+  };
+}

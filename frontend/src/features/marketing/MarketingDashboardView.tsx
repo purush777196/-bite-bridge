@@ -50,6 +50,9 @@ export function MarketingDashboardView() {
   } = usePlatformStore();
 
   const [activeTab, setActiveTab] = useState('overview');
+  const [campaignStatusFilter, setCampaignStatusFilter] = useState<'all' | 'active' | 'paused'>('all');
+  const [campaignFromDate, setCampaignFromDate] = useState('');
+  const [campaignToDate, setCampaignToDate] = useState('');
   const [newCamp, setNewCamp] = useState({ name: '', description: '', type: 'festival' as CampaignType, budget: 100000 });
   const [newCoupon, setNewCoupon] = useState({ code: '', name: '', value: 100, minimumOrder: 399 });
   const [newBanner, setNewBanner] = useState({ title: '', subtitle: '', badge: 'FESTIVAL' });
@@ -57,6 +60,12 @@ export function MarketingDashboardView() {
   const [promoMsg, setPromoMsg] = useState('');
 
   const activeCampaigns = campaigns.filter((c) => c.status === 'active');
+  const filteredCampaigns = campaigns.filter((c) => {
+    if (campaignStatusFilter !== 'all' && c.status !== campaignStatusFilter) return false;
+    if (campaignFromDate && c.endDate.slice(0, 10) < campaignFromDate) return false;
+    if (campaignToDate && c.startDate.slice(0, 10) > campaignToDate) return false;
+    return true;
+  });
   const totalAttrRevenue = campaigns.reduce((s, c) => s + c.metrics.revenue, 0);
 
   const navItems: SidebarNavItem[] = [
@@ -134,9 +143,16 @@ export function MarketingDashboardView() {
             <button
               type="button"
               onClick={() => {
-                if (!newCamp.name.trim()) return;
+                if (!newCamp.name.trim()) {
+                  toast.error('Please enter a campaign name.');
+                  return;
+                }
+                if (newCamp.budget <= 0) {
+                  toast.error('Campaign budget must be greater than ₹0.');
+                  return;
+                }
                 addCampaign({
-                  name: newCamp.name,
+                  name: newCamp.name.trim(),
                   description: newCamp.description || 'Promotional food festival campaign.',
                   type: newCamp.type,
                   status: 'active',
@@ -155,8 +171,65 @@ export function MarketingDashboardView() {
             </button>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            {campaigns.map((c) => (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', 'active', 'paused'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setCampaignStatusFilter(st)}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold capitalize transition ${
+                    campaignStatusFilter === st
+                      ? 'bg-[#F97316] text-white'
+                      : 'bg-orange-50/70 text-slate-600 hover:bg-orange-100 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1.5 text-slate-500">
+                <span>From</span>
+                <input
+                  type="date"
+                  value={campaignFromDate}
+                  onChange={(e) => setCampaignFromDate(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 text-slate-500">
+                <span>To</span>
+                <input
+                  type="date"
+                  value={campaignToDate}
+                  onChange={(e) => setCampaignToDate(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+              {(campaignFromDate || campaignToDate || campaignStatusFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCampaignStatusFilter('all');
+                    setCampaignFromDate('');
+                    setCampaignToDate('');
+                  }}
+                  className="text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filteredCampaigns.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-orange-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+              No campaigns match the selected status or date range.
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {filteredCampaigns.map((c) => (
               <div key={c.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -194,7 +267,8 @@ export function MarketingDashboardView() {
                 </div>
               </div>
             ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -230,10 +304,22 @@ export function MarketingDashboardView() {
             <button
               type="button"
               onClick={() => {
-                if (!newCoupon.code || !newCoupon.name) return;
+                const code = newCoupon.code.trim().toUpperCase();
+                if (!code || !newCoupon.name.trim()) {
+                  toast.error('Please enter both a coupon code and name.');
+                  return;
+                }
+                if (newCoupon.value <= 0) {
+                  toast.error('Discount value must be greater than ₹0.');
+                  return;
+                }
+                if (coupons.some((cp) => cp.code.toUpperCase() === code)) {
+                  toast.error(`Coupon code ${code} already exists.`);
+                  return;
+                }
                 addCoupon({
-                  code: newCoupon.code,
-                  name: newCoupon.name,
+                  code,
+                  name: newCoupon.name.trim(),
                   description: `Flat ₹${newCoupon.value} off above ₹${newCoupon.minimumOrder}`,
                   type: 'fixed',
                   value: newCoupon.value,

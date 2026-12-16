@@ -360,6 +360,71 @@ export function DeliveryManagerDashboardView() {
         </div>
       )}
 
+      {activeTab === 'partners' && (
+        <div className="mt-6 rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+            Rider Performance Leaderboard
+          </h2>
+          {(() => {
+            const rankedRiders = deliveryPartners
+              .map((p) => {
+                const riderDeliveries = deliveries.filter((d) => d.deliveryPartnerId === p.id);
+                const assigned = riderDeliveries.length;
+                const completed = riderDeliveries.filter((d) => d.status === 'delivered').length;
+                const completionRate = assigned > 0 ? Math.round((completed / assigned) * 100) : 0;
+                return {
+                  id: p.id,
+                  name: getPartnerName(p.id),
+                  assigned,
+                  completed,
+                  completionRate,
+                };
+              })
+              .filter((r) => r.assigned > 0)
+              .sort(
+                (a, b) =>
+                  b.completed - a.completed ||
+                  b.completionRate - a.completionRate ||
+                  a.name.localeCompare(b.name)
+              );
+
+            if (rankedRiders.length === 0) {
+              return (
+                <EmptyState
+                  title="No ranked riders yet"
+                  description="Riders with assigned deliveries will appear on the leaderboard."
+                />
+              );
+            }
+
+            return (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {rankedRiders.map((r, idx) => (
+                  <div key={`leader-${r.id}`} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-50 font-heading text-[11px] font-bold text-[#F97316] dark:bg-orange-500/15">
+                        #{idx + 1}
+                      </span>
+                      <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {r.name}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-slate-600 dark:text-slate-300">
+                        {r.completed} completed
+                      </span>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                        {r.completionRate}%
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {activeTab === 'zones' && (
         <div className="space-y-5">
           <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">

@@ -33,9 +33,11 @@ import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
 import { AllergenFilterBar } from '@/features/customer/AllergenFilterBar';
 import { DietaryPreferencesBar } from '@/features/customer/DietaryPreferencesBar';
 import { RecentSearchBar } from '@/features/customer/RecentSearchBar';
+import { RestaurantComparisonPanel } from '@/features/customer/RestaurantComparisonPanel';
 import { TrendingFoodSection } from '@/features/customer/TrendingFoodSection';
 import { getAllergenDisclosure, matchesAllergenExclusion } from '@/lib/allergenFilters';
 import { DEFAULT_MAX_PRICE, DEFAULT_MIN_PRICE, matchesPriceRange } from '@/lib/priceRangeFilter';
+import { buildRestaurantComparisons } from '@/lib/restaurantComparison';
 import { matchesDietaryPreferences, type DietaryPreference } from '@/lib/dietaryPreferences';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
@@ -89,6 +91,7 @@ export function CustomerDashboardView() {
   const [apiCatalogCounts, setApiCatalogCounts] = useState<{ restaurants: number; items: number } | null>(null);
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
+  const [compareRestIds, setCompareRestIds] = useState<string[]>([]);
 
   // Checkout state
   const [couponInput, setCouponInput] = useState('');
@@ -176,6 +179,22 @@ export function CustomerDashboardView() {
       return true;
     });
   }, [foodItems, selectedRestId, minPrice, maxPrice, minRating, dietaryPrefs, excludedAllergens, hideUnknownAllergens, restaurants, searchQuery]);
+
+  const comparisonRows = useMemo(
+    () => buildRestaurantComparisons(restaurants, foodItems, compareRestIds),
+    [restaurants, foodItems, compareRestIds]
+  );
+
+  const toggleCompareRestaurant = (restId: string) => {
+    setCompareRestIds((prev) => {
+      if (prev.includes(restId)) return prev.filter((id) => id !== restId);
+      if (prev.length >= 3) {
+        toast.info('Compare up to 3 restaurants at once.');
+        return prev;
+      }
+      return [...prev, restId];
+    });
+  };
 
   // Cart Totals
   const cartSubtotal = cart.reduce((sum, item) => {
@@ -406,18 +425,37 @@ export function CustomerDashboardView() {
                         </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRestId(selectedRestId === rest.id ? null : rest.id)}
-                      className="mt-3 w-full rounded-xl bg-orange-50 py-2 text-xs font-bold text-[#F97316] hover:bg-[#F97316] hover:text-white dark:bg-orange-500/15"
-                    >
-                      {selectedRestId === rest.id ? 'Viewing Menu (Clear)' : 'Browse Restaurant Menu'}
-                    </button>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRestId(selectedRestId === rest.id ? null : rest.id)}
+                        className="flex-1 rounded-xl bg-orange-50 py-2 text-xs font-bold text-[#F97316] hover:bg-[#F97316] hover:text-white dark:bg-orange-500/15"
+                      >
+                        {selectedRestId === rest.id ? 'Viewing Menu (Clear)' : 'Browse Menu'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleCompareRestaurant(rest.id)}
+                        className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+                          compareRestIds.includes(rest.id)
+                            ? 'bg-[#0F172A] text-white'
+                            : 'border border-slate-200 text-slate-600 hover:border-[#F97316] hover:text-[#F97316] dark:border-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {compareRestIds.includes(rest.id) ? 'Comparing' : 'Compare'}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
             </div>
           </div>
+
+          <RestaurantComparisonPanel
+            rows={comparisonRows}
+            onRemove={(id) => setCompareRestIds((prev) => prev.filter((x) => x !== id))}
+            onClear={() => setCompareRestIds([])}
+          />
 
           {/* Menu Items */}
           <div>

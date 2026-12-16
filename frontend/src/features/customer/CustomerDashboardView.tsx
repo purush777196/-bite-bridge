@@ -28,6 +28,7 @@ import { OrderTimeline } from '@/components/ui/OrderTimeline';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { FoodItemModal } from '@/components/ui/FoodItemModal';
 import { Modal } from '@/components/ui/Modal';
+import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { Address, FoodItem, PaymentMethod } from '@/types';
@@ -221,6 +222,11 @@ export function CustomerDashboardView() {
       {/* Discover & Menu */}
       {activeTab === 'discover' && (
         <div className="space-y-6">
+          <AiMealConcierge
+            foodItems={foodItems}
+            restaurants={restaurants}
+            onSelectFood={(item) => setSelectedFood(item)}
+          />
           {/* Category Pills & Filters */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center gap-2">

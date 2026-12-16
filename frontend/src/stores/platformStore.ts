@@ -645,21 +645,30 @@ export const usePlatformStore = create<PlatformState>()(
 
       submitReview: ({ userId, userName, restaurantId, orderId, rating, comment }) => {
         const now = new Date().toISOString();
-        const newReview: Review = {
-          id: generateId('rev-'),
-          userId,
-          userName,
-          restaurantId,
-          orderId,
-          rating,
-          comment,
-          createdAt: now,
-          updatedAt: now,
-        };
-        set((state) => ({
-          reviews: [newReview, ...state.reviews],
-          orders: state.orders.map((o) => (o.id === orderId ? { ...o, rating, review: comment } : o)),
-        }));
+        set((state) => {
+          const existing = state.reviews.find((r) => r.orderId === orderId);
+          const nextReviews = existing
+            ? state.reviews.map((r) => (r.orderId === orderId ? { ...r, rating, comment, updatedAt: now } : r))
+            : [
+                {
+                  id: generateId('rev-'),
+                  userId,
+                  userName,
+                  restaurantId,
+                  orderId,
+                  rating,
+                  comment,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+                ...state.reviews,
+              ];
+          return {
+            reviews: nextReviews,
+            loyaltyPoints: existing ? state.loyaltyPoints : state.loyaltyPoints + 25,
+            orders: state.orders.map((o) => (o.id === orderId ? { ...o, rating, review: comment } : o)),
+          };
+        });
       },
 
       restaurantAcceptOrder: (orderId, actorId) => {

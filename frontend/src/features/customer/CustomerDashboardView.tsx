@@ -33,10 +33,12 @@ import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
 import { AllergenFilterBar } from '@/features/customer/AllergenFilterBar';
 import { DietaryPreferencesBar } from '@/features/customer/DietaryPreferencesBar';
 import { RecentSearchBar } from '@/features/customer/RecentSearchBar';
+import { RecentlyViewedStrip } from '@/features/customer/RecentlyViewedStrip';
 import { RestaurantComparisonPanel } from '@/features/customer/RestaurantComparisonPanel';
 import { TrendingFoodSection } from '@/features/customer/TrendingFoodSection';
 import { getAllergenDisclosure, matchesAllergenExclusion } from '@/lib/allergenFilters';
 import { DEFAULT_MAX_PRICE, DEFAULT_MIN_PRICE, matchesPriceRange } from '@/lib/priceRangeFilter';
+import { recordViewedDishInList } from '@/lib/recentlyViewed';
 import { buildRestaurantComparisons } from '@/lib/restaurantComparison';
 import { matchesDietaryPreferences, type DietaryPreference } from '@/lib/dietaryPreferences';
 import { useAuthStore } from '@/stores/authStore';
@@ -92,6 +94,46 @@ export function CustomerDashboardView() {
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
   const [compareRestIds, setCompareRestIds] = useState<string[]>([]);
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>([]);
+
+  const rvUserId = user?.id ?? 'user-customer-1';
+  const rvStorageKey = `bitebridge_recently_viewed_${rvUserId}`;
+
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem(rvStorageKey);
+      if (cached) setRecentlyViewedIds(JSON.parse(cached) as string[]);
+    } catch {
+      // ignore
+    }
+    fetch('/api/customer/recently-viewed', { headers: { 'x-user-id': rvUserId } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.foodItemIds) && data.foodItemIds.length > 0) {
+          setRecentlyViewedIds(data.foodItemIds);
+          localStorage.setItem(rvStorageKey, JSON.stringify(data.foodItemIds));
+        }
+      })
+      .catch(() => {});
+  }, [rvStorageKey, rvUserId]);
+
+  useEffect(() => {
+    if (!selectedFood) return;
+    setRecentlyViewedIds((prev) => {
+      const next = recordViewedDishInList(prev, selectedFood.id);
+      try {
+        localStorage.setItem(rvStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    fetch('/api/customer/recently-viewed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-id': rvUserId },
+      body: JSON.stringify({ foodItemId: selectedFood.id }),
+    }).catch(() => {});
+  }, [selectedFood, rvStorageKey, rvUserId]);
 
   // Checkout state
   const [couponInput, setCouponInput] = useState('');
@@ -309,6 +351,37 @@ export function CustomerDashboardView() {
             orders={orders}
             restaurants={restaurants}
             onSelectFood={(item) => setSelectedFood(item)}
+          />
+          <RecentlyViewedStrip
+            foodIds={recentlyViewedIds}
+            foodItems={foodItems}
+            restaurants={restaurants}
+            onSelectFood={(item) => setSelectedFood(item)}
+            onRemoveOne={(id) => {
+              const next = recentlyViewedIds.filter((x) => x !== id);
+              setRecentlyViewedIds(next);
+              try {
+                localStorage.setItem(rvStorageKey, JSON.stringify(next));
+              } catch {
+                // ignore
+              }
+              fetch(`/api/customer/recently-viewed?foodItemId=${encodeURIComponent(id)}`, {
+                method: 'DELETE',
+                headers: { 'x-user-id': rvUserId },
+              }).catch(() => {});
+            }}
+            onClearAll={() => {
+              setRecentlyViewedIds([]);
+              try {
+                localStorage.removeItem(rvStorageKey);
+              } catch {
+                // ignore
+              }
+              fetch('/api/customer/recently-viewed', {
+                method: 'DELETE',
+                headers: { 'x-user-id': rvUserId },
+              }).catch(() => {});
+            }}
           />
           {/* Category Pills & Filters */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">

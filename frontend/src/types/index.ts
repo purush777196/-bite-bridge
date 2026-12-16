@@ -123,6 +123,8 @@ export interface FoodItem {
   images?: string[];
   isVeg: boolean;
   isAvailable: boolean;
+  isFeatured?: boolean;
+  featuredPriority?: number;
   availabilitySchedule?: AvailabilitySchedule;
   preparationTime: number;
   calories?: number;

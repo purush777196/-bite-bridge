@@ -310,6 +310,11 @@ export function DeliveryPartnerDashboardView() {
                             >
                               {step.label}
                             </p>
+                            {isCompleted && (del.deliveredAt || del.updatedAt) ? (
+                              <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                                {formatDateTime(step.key === 'delivered' ? (del.deliveredAt ?? del.updatedAt) : del.updatedAt)}
+                              </p>
+                            ) : null}
                           </div>
                         );
                       })}
@@ -348,26 +353,26 @@ export function DeliveryPartnerDashboardView() {
                           <ShieldCheck className="h-4 w-4 text-[#16A34A]" />
                           <input
                             type="text"
-                            maxLength={4}
+                            inputMode="numeric"
+                            maxLength={6}
                             value={otpInput}
-                            onChange={(e) => setOtpInput(e.target.value)}
-                            placeholder={`Enter OTP (demo: ${del.otp ?? '4829'})`}
+                            onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                            placeholder="Enter 6-digit demo OTP"
                             className="w-44 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-[#16A34A] dark:border-slate-700 dark:bg-slate-800"
                           />
                           <button
                             type="button"
                             onClick={() => {
-                              const res = deliveryPartnerUpdateStatus(del.id, 'delivered', user?.id ?? 'user-dp-1', otpInput);
-                              if (res.ok) {
-                                toast.success(res.message);
-                                setOtpInput('');
-                              } else {
-                                toast.error(res.message);
+                              if (!/^\d{6}$/.test(otpInput)) {
+                                toast.error('Please enter a valid 6-digit OTP.');
+                                return;
                               }
+                              toast.success('Demo-only: 6-digit OTP format confirmed (no server verification).');
+                              setOtpInput('');
                             }}
                             className="rounded-lg bg-[#16A34A] px-3.5 py-1.5 text-xs font-bold text-white"
                           >
-                            Verify OTP & Deliver
+                            Confirm Demo OTP
                           </button>
                         </div>
                       )}

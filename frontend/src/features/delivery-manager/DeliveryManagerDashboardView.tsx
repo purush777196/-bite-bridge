@@ -53,6 +53,7 @@ export function DeliveryManagerDashboardView() {
 
   const unassignedDeliveries = deliveries.filter((d) => !d.deliveryPartnerId && d.status !== 'delivered');
   const activeDeliveries = deliveries.filter((d) => ['assigned', 'accepted', 'picked_up', 'out_for_delivery'].includes(d.status));
+  const completedDeliveries = deliveries.filter((d) => d.status === 'delivered');
   const issueDeliveries = deliveries.filter((d) => (d.issueReported && !d.issueReported.resolved) || d.status === 'failed');
   const onlinePartners = deliveryPartners.filter((p) => p.isOnline);
 
@@ -150,6 +151,33 @@ export function DeliveryManagerDashboardView() {
         <KPICard title="Pending Assignment" value={unassignedDeliveries.length} subtitle="Ready at kitchens" icon={<UserCheck className="h-5 w-5" />} accent="gold" />
         <KPICard title="Online Fleet" value={`${onlinePartners.length}/${deliveryPartners.length}`} subtitle="Available riders" icon={<Bike className="h-5 w-5" />} accent="green" />
         <KPICard title="SLA Alerts" value={issueDeliveries.length} subtitle="Delayed or issues" icon={<AlertTriangle className="h-5 w-5" />} accent="navy" />
+      </div>
+
+      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+        <KPICard
+          title="Total Deliveries"
+          value={deliveries.length}
+          subtitle="All tracked orders"
+          icon={<Truck className="h-4 w-4" />}
+          accent="navy"
+          className="p-4"
+        />
+        <KPICard
+          title="Pending / Unassigned"
+          value={unassignedDeliveries.length}
+          subtitle="Awaiting rider"
+          icon={<UserCheck className="h-4 w-4" />}
+          accent="orange"
+          className="p-4"
+        />
+        <KPICard
+          title="Completed Deliveries"
+          value={completedDeliveries.length}
+          subtitle="Delivered orders"
+          icon={<Bike className="h-4 w-4" />}
+          accent="green"
+          className="p-4"
+        />
       </div>
 
       {activeTab === 'dispatch' && (

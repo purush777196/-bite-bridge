@@ -31,7 +31,7 @@ import type {
 } from '@/types';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils';
 
-export type DateRangeOption = '7d' | '30d' | '90d' | 'all';
+export type DateRangeOption = 'today' | '7d' | '30d' | 'this_month' | 'custom';
 
 interface AdminOverviewSectionProps {
   adminName?: string;
@@ -45,24 +45,102 @@ interface AdminOverviewSectionProps {
 }
 
 const DATE_RANGE_LABELS: Record<DateRangeOption, string> = {
+  today: 'Today',
   '7d': 'Last 7 Days',
   '30d': 'Last 30 Days',
-  '90d': 'Last 90 Days',
-  all: 'All Time',
+  this_month: 'This Month',
+  custom: 'Custom Range',
 };
 
-const DATE_RANGE_DAYS: Record<Exclude<DateRangeOption, 'all'>, number> = {
-  '7d': 7,
-  '30d': 30,
-  '90d': 90,
-};
-
-function isWithinDateRange(isoDate: string, range: DateRangeOption, referenceNow: number): boolean {
-  if (range === 'all') return true;
+function isWithinDateRange(
+  isoDate: string,
+  range: DateRangeOption,
+  referenceNow: number,
+  customStart: string,
+  customEnd: string
+): boolean {
   const parsed = new Date(isoDate).getTime();
   if (Number.isNaN(parsed)) return true;
-  const cutoff = referenceNow - DATE_RANGE_DAYS[range] * 24 * 60 * 60 * 1000;
-  return parsed >= cutoff;
+
+  if (range === 'today') {
+    const ref = new Date(referenceNow);
+    const d = new Date(parsed);
+    return (
+      d.getFullYear() === ref.getFullYear() &&
+      d.getMonth() === ref.getMonth() &&
+      d.getDate() === ref.getDate()
+    );
+  }
+  if (range === '7d') {
+    return parsed >= referenceNow - 7 * 24 * 60 * 60 * 1000;
+  }
+  if (range === '30d') {
+    return parsed >= referenceNow - 30 * 24 * 60 * 60 * 1000;
+  }
+  if (range === 'this_month') {
+    const ref = new Date(referenceNow);
+    const d = new Date(parsed);
+    return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth();
+  }
+  if (range === 'custom') {
+    if (customStart) {
+      const startMs = new Date(`${customStart}T00:00:00`).getTime();
+      if (!Number.isNaN(startMs) && parsed < startMs) return false;
+    }
+    if (customEnd) {
+      const endMs = new Date(`${customEnd}T23:59:59.999`).getTime();
+      if (!Number.isNaN(endMs) && parsed > endMs) return false;
+    }
+    return true;
+  }
+  return true;
+}
+
+function getPreviousPeriodBounds(
+  range: DateRangeOption,
+  referenceNow: number,
+  customStart: string,
+  customEnd: string
+): { start: number; end: number } | null {
+  const DAY = 24 * 60 * 60 * 1000;
+  if (range === 'today') {
+    const ref = new Date(referenceNow);
+    const startOfToday = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate()).getTime();
+    return { start: startOfToday - DAY, end: startOfToday - 1 };
+  }
+  if (range === '7d') {
+    return { start: referenceNow - 14 * DAY, end: referenceNow - 7 * DAY - 1 };
+  }
+  if (range === '30d') {
+    return { start: referenceNow - 60 * DAY, end: referenceNow - 30 * DAY - 1 };
+  }
+  if (range === 'this_month') {
+    const ref = new Date(referenceNow);
+    const startOfThisMonth = new Date(ref.getFullYear(), ref.getMonth(), 1).getTime();
+    const startOfPrevMonth = new Date(ref.getFullYear(), ref.getMonth() - 1, 1).getTime();
+    return { start: startOfPrevMonth, end: startOfThisMonth - 1 };
+  }
+  if (range === 'custom' && customStart && customEnd && customStart <= customEnd) {
+    const startMs = new Date(`${customStart}T00:00:00`).getTime();
+    const endMs = new Date(`${customEnd}T23:59:59.999`).getTime();
+    const span = endMs - startMs + 1;
+    return { start: startMs - span, end: startMs - 1 };
+  }
+  return null;
+}
+
+function getComparisonSubtitle(
+  current: number,
+  previous: number | null,
+  formatPrev: (v: number) => string = (v) => String(v)
+): string {
+  if (previous === null) return 'Comparison unavailable';
+  if (previous === 0) {
+    return current === 0 ? '0% vs 0 prev' : `New (0 prev)`;
+  }
+  const pct = Math.round(((current - previous) / previous) * 100);
+  const arrow = pct > 0 ? '↑' : pct < 0 ? '↓' : '→';
+  return `${arrow} ${Math.abs(pct)}% vs ${formatPrev(previous)} prev`;
 }
 
 export function AdminOverviewSection({
@@ -76,6 +154,8 @@ export function AdminOverviewSection({
   onNavigateTab,
 }: AdminOverviewSectionProps) {
   const [dateRange, setDateRange] = useState<DateRangeOption>('30d');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const [statusChartFilter, setStatusChartFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
@@ -90,19 +170,33 @@ export function AdminOverviewSection({
     return timestamps.length > 0 ? Math.max(...timestamps) : Date.now();
   }, [orders, users, transactions]);
 
+  const isInvalidCustomRange =
+    dateRange === 'custom' && Boolean(customStart && customEnd && customStart > customEnd);
+
   const filteredOrders = useMemo(
-    () => orders.filter((o) => isWithinDateRange(o.createdAt, dateRange, referenceNow)),
-    [orders, dateRange, referenceNow]
+    () =>
+      isInvalidCustomRange
+        ? []
+        : orders.filter((o) => isWithinDateRange(o.createdAt, dateRange, referenceNow, customStart, customEnd)),
+    [orders, dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
   );
 
   const filteredTransactions = useMemo(
-    () => transactions.filter((t) => isWithinDateRange(t.createdAt, dateRange, referenceNow)),
-    [transactions, dateRange, referenceNow]
+    () =>
+      isInvalidCustomRange
+        ? []
+        : transactions.filter((t) =>
+            isWithinDateRange(t.createdAt, dateRange, referenceNow, customStart, customEnd)
+          ),
+    [transactions, dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
   );
 
   const filteredUsers = useMemo(
-    () => users.filter((u) => isWithinDateRange(u.createdAt, dateRange, referenceNow)),
-    [users, dateRange, referenceNow]
+    () =>
+      isInvalidCustomRange
+        ? []
+        : users.filter((u) => isWithinDateRange(u.createdAt, dateRange, referenceNow, customStart, customEnd)),
+    [users, dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
   );
 
   const customers = useMemo(
@@ -127,6 +221,34 @@ export function AdminOverviewSection({
         .reduce((sum, t) => sum + t.amount, 0),
     [filteredTransactions]
   );
+
+  const prevBounds = useMemo(
+    () => (isInvalidCustomRange ? null : getPreviousPeriodBounds(dateRange, referenceNow, customStart, customEnd)),
+    [dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
+  );
+
+  const prevMetrics = useMemo(() => {
+    if (!prevBounds) {
+      return { orders: null, customers: null, deliveries: null, revenue: null };
+    }
+    const inPrev = (iso: string) => {
+      const t = new Date(iso).getTime();
+      return !Number.isNaN(t) && t >= prevBounds.start && t <= prevBounds.end;
+    };
+    const prevOrders = orders.filter((o) => inPrev(o.createdAt));
+    const prevUsers = users.filter((u) => u.role === 'customer' && inPrev(u.createdAt));
+    const prevDeliveries = prevOrders.filter((o) => o.status === 'delivered').length;
+    const prevRevenue = transactions
+      .filter((t) => t.status === 'completed' && inPrev(t.createdAt))
+      .reduce((s, t) => s + t.amount, 0);
+
+    return {
+      orders: prevOrders.length,
+      customers: prevUsers.length,
+      deliveries: prevDeliveries,
+      revenue: prevRevenue,
+    };
+  }, [prevBounds, orders, users, transactions]);
 
   const ordersTrendData = useMemo(() => {
     const buckets = new Map<string, { label: string; orders: number; revenue: number }>();
@@ -240,39 +362,85 @@ export function AdminOverviewSection({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Date range filter"
-            className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800"
-          >
-            {(['7d', '30d', '90d', 'all'] as DateRangeOption[]).map((range) => (
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Date range filter"
+              className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800"
+            >
+              {(['today', '7d', '30d', 'this_month', 'custom'] as DateRangeOption[]).map((range) => (
+                <button
+                  key={range}
+                  type="button"
+                  onClick={() => setDateRange(range)}
+                  aria-pressed={dateRange === range}
+                  className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    dateRange === range
+                      ? 'bg-[#F97316] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {range === 'custom' && <Calendar className="h-3.5 w-3.5" />}
+                  {DATE_RANGE_LABELS[range]}
+                </button>
+              ))}
+            </div>
+
+            {(dateRange !== '30d' || customStart || customEnd) && (
               <button
-                key={range}
                 type="button"
-                onClick={() => setDateRange(range)}
-                aria-pressed={dateRange === range}
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                  dateRange === range
-                    ? 'bg-[#F97316] text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
+                onClick={() => {
+                  setDateRange('30d');
+                  setCustomStart('');
+                  setCustomEnd('');
+                }}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
               >
-                {range === 'all' && <Calendar className="h-3.5 w-3.5" />}
-                {DATE_RANGE_LABELS[range]}
+                Reset
               </button>
-            ))}
+            )}
+
+            <button
+              type="button"
+              onClick={handleRefresh}
+              aria-label="Refresh overview metrics"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRefresh}
-            aria-label="Refresh overview metrics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+          {dateRange === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1.5">
+                <span className="text-slate-500">From:</span>
+                <input
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  aria-label="Custom start date"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span className="text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  aria-label="Custom end date"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+              {isInvalidCustomRange && (
+                <span className="font-semibold text-red-600">
+                  Start date cannot be after end date.
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -291,7 +459,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Orders"
                 value={filteredOrders.length}
-                subtitle={DATE_RANGE_LABELS[dateRange]}
+                subtitle={getComparisonSubtitle(filteredOrders.length, prevMetrics.orders)}
                 icon={<ShoppingBag className="h-5 w-5" />}
                 accent="gold"
               />
@@ -306,7 +474,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Customers"
                 value={customers.length}
-                subtitle="Registered accounts"
+                subtitle={getComparisonSubtitle(customers.length, prevMetrics.customers)}
                 icon={<Users className="h-5 w-5" />}
                 accent="navy"
               />
@@ -351,7 +519,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Revenue"
                 value={formatCurrency(totalRevenue)}
-                subtitle="Completed txns"
+                subtitle={getComparisonSubtitle(totalRevenue, prevMetrics.revenue, formatCurrency)}
                 icon={<IndianRupee className="h-5 w-5" />}
                 accent="green"
               />
@@ -366,11 +534,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Successful Deliveries"
                 value={successfulDeliveries}
-                subtitle={
-                  filteredOrders.length > 0
-                    ? `${Math.round((successfulDeliveries / filteredOrders.length) * 100)}% completion`
-                    : 'No orders'
-                }
+                subtitle={getComparisonSubtitle(successfulDeliveries, prevMetrics.deliveries)}
                 icon={<CheckCircle2 className="h-5 w-5" />}
                 accent="navy"
               />

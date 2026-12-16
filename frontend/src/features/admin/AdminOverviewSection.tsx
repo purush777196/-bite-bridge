@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   Activity,
   ArrowUpRight,
@@ -159,6 +160,8 @@ export function AdminOverviewSection({
   const [statusChartFilter, setStatusChartFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [topRestSort, setTopRestSort] = useState<'orders' | 'revenue' | 'rating'>('orders');
   const [topPartnerSort, setTopPartnerSort] = useState<'completed' | 'rating' | 'active'>('completed');
+  const [alertTab, setAlertTab] = useState<'all' | 'awaiting' | 'unassigned'>('all');
+  const [miniRevRange, setMiniRevRange] = useState<'7d' | '30d' | 'this_month'>('30d');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -356,6 +359,83 @@ export function AdminOverviewSection({
       })
       .slice(0, 5);
   }, [deliveryPartners, users, filteredOrders, topPartnerSort]);
+
+  const pendingApprovals = useMemo(() => {
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const restItems = restaurants
+      .filter((r) => !r.isVerified)
+      .map((r) => ({
+        id: `rest-${r.id}`,
+        name: r.name,
+        type: 'Restaurant' as const,
+        createdAt: r.createdAt,
+        targetTab: 'restaurants',
+      }));
+    const partnerItems = deliveryPartners
+      .filter((p) => !p.isVerified)
+      .map((p) => ({
+        id: `partner-${p.id}`,
+        name: userMap.get(p.userId)?.name ?? p.id,
+        type: 'Delivery Partner' as const,
+        createdAt: p.createdAt,
+        targetTab: 'partners',
+      }));
+    const combined = [...restItems, ...partnerItems].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    return {
+      pendingRestaurants: restItems.length,
+      pendingPartners: partnerItems.length,
+      total: combined.length,
+      recent: combined.slice(0, 4),
+    };
+  }, [restaurants, deliveryPartners, users]);
+
+  const orderAlerts = useMemo(() => {
+    const awaiting = orders.filter((o) => o.status === 'pending');
+    const unassigned = orders.filter(
+      (o) => !o.deliveryPartnerId && !['delivered', 'cancelled'].includes(o.status)
+    );
+    const seen = new Set<string>();
+    const allAlerts = [...awaiting, ...unassigned].filter((o) => {
+      if (seen.has(o.id)) return false;
+      seen.add(o.id);
+      return true;
+    });
+    const list =
+      alertTab === 'awaiting' ? awaiting : alertTab === 'unassigned' ? unassigned : allAlerts;
+    return {
+      awaitingCount: awaiting.length,
+      unassignedCount: unassigned.length,
+      totalCount: allAlerts.length,
+      items: list
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 4),
+    };
+  }, [orders, alertTab]);
+
+  const miniRevenueTrend = useMemo(() => {
+    const completedTxns = transactions.filter(
+      (t) =>
+        t.status === 'completed' &&
+        isWithinDateRange(t.createdAt, miniRevRange, referenceNow, '', '')
+    );
+    const total = completedTxns.reduce((s, t) => s + t.amount, 0);
+    const buckets = new Map<string, { label: string; revenue: number }>();
+    const sorted = [...completedTxns].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    for (const t of sorted) {
+      const label = formatDate(t.createdAt);
+      const cur = buckets.get(label) ?? { label, revenue: 0 };
+      cur.revenue += t.amount;
+      buckets.set(label, cur);
+    }
+    return {
+      total,
+      series: Array.from(buckets.values()),
+    };
+  }, [transactions, miniRevRange, referenceNow]);
 
   const recentOrders = useMemo(
     () =>
@@ -626,21 +706,73 @@ export function AdminOverviewSection({
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 font-heading text-base font-bold">Revenue Trend (INR)</h3>
-              {ordersTrendData.length > 0 ? (
-                <RevenueAreaChart data={ordersTrendData} dataKey="revenue" />
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-heading text-base font-bold">Revenue Trend (INR)</h3>
+                  <p className="text-xs text-slate-500">
+                    Completed txns: <span className="font-bold text-slate-800 dark:text-slate-200">{formatCurrency(miniRevenueTrend.total)}</span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={miniRevRange}
+                    onChange={(e) => setMiniRevRange(e.target.value as typeof miniRevRange)}
+                    aria-label="Revenue trend time range"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="7d">Last 7 Days</option>
+                    <option value="30d">Last 30 Days</option>
+                    <option value="this_month">This Month</option>
+                  </select>
+                  <Link
+                    href="/finance"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                  >
+                    View Finance <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              </div>
+              {miniRevenueTrend.series.length > 0 ? (
+                <RevenueAreaChart data={miniRevenueTrend.series} dataKey="revenue" />
               ) : (
                 <EmptyState
                   title="No revenue trend data"
-                  description="No revenue records match the selected date range."
+                  description="No completed transactions match the selected time range."
                 />
               )}
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 font-heading text-base font-bold">Order Status Distribution</h3>
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold">Order Status Distribution</h3>
+                <span className="text-xs font-semibold text-slate-500">
+                  Total: {filteredOrders.length} orders
+                </span>
+              </div>
               {orderStatusData.length > 0 ? (
-                <CategoryPieChart data={orderStatusData} />
+                <>
+                  <CategoryPieChart data={orderStatusData} />
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {orderStatusData.map((entry) => {
+                      const pct =
+                        filteredOrders.length > 0
+                          ? Math.round((entry.value / filteredOrders.length) * 100)
+                          : 0;
+                      return (
+                        <button
+                          key={entry.name}
+                          type="button"
+                          onClick={() => onNavigateTab('orders')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-[#F97316] hover:text-[#F97316] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <span>{entry.name}:</span>
+                          <span className="font-bold">{entry.value}</span>
+                          <span className="text-slate-400">({pct}%)</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               ) : (
                 <EmptyState
                   title="No order status data"
@@ -776,6 +908,130 @@ export function AdminOverviewSection({
               </div>
             )}
           </div>
+          </div>
+
+          {/* Pending Approvals Summary Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Pending Approvals Summary</h3>
+                <p className="text-xs text-slate-500">
+                  {pendingApprovals.total} total pending ({pendingApprovals.pendingRestaurants} restaurants •{' '}
+                  {pendingApprovals.pendingPartners} riders)
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-[#F97316] hover:underline"
+                >
+                  Review Restaurants <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('partners')}
+                  className="inline-flex items-center gap-1 text-[#F97316] hover:underline"
+                >
+                  Review Riders <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {pendingApprovals.recent.length === 0 ? (
+              <EmptyState
+                title="No pending applications"
+                description="All restaurant and delivery partner applications have been reviewed."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {pendingApprovals.recent.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigateTab(item.targetTab)}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-left text-xs transition hover:border-orange-200 hover:bg-orange-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900 dark:text-white">{item.name}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {item.type} • Applied {formatDate(item.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status="pending" label="Pending" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Pending Orders Alert Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Pending Orders Alert</h3>
+                <p className="text-xs text-slate-500">
+                  {orderAlerts.awaitingCount} awaiting acceptance • {orderAlerts.unassignedCount} unassigned to rider
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                  {(
+                    [
+                      ['all', `All (${orderAlerts.totalCount})`],
+                      ['awaiting', `Awaiting (${orderAlerts.awaitingCount})`],
+                      ['unassigned', `Unassigned (${orderAlerts.unassignedCount})`],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setAlertTab(id)}
+                      className={`rounded-md px-2 py-1 font-semibold ${
+                        alertTab === id ? 'bg-[#F97316] text-white' : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('orders')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {orderAlerts.items.length === 0 ? (
+              <EmptyState
+                title="No orders requiring attention"
+                description="All active orders have been accepted and assigned."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {orderAlerts.items.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => onNavigateTab('orders')}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-left text-xs transition hover:border-orange-200 hover:bg-orange-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900 dark:text-white">
+                        {o.orderNumber} • {o.restaurantName}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {o.customerName} • {formatDateTime(o.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status={o.status} />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Recent Activity */}

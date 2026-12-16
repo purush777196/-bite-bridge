@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   Activity,
   ArrowUpRight,
@@ -160,6 +161,7 @@ export function AdminOverviewSection({
   const [topRestSort, setTopRestSort] = useState<'orders' | 'revenue' | 'rating'>('orders');
   const [topPartnerSort, setTopPartnerSort] = useState<'completed' | 'rating' | 'active'>('completed');
   const [alertTab, setAlertTab] = useState<'all' | 'awaiting' | 'unassigned'>('all');
+  const [miniRevRange, setMiniRevRange] = useState<'7d' | '30d' | 'this_month'>('30d');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -411,6 +413,29 @@ export function AdminOverviewSection({
         .slice(0, 4),
     };
   }, [orders, alertTab]);
+
+  const miniRevenueTrend = useMemo(() => {
+    const completedTxns = transactions.filter(
+      (t) =>
+        t.status === 'completed' &&
+        isWithinDateRange(t.createdAt, miniRevRange, referenceNow, '', '')
+    );
+    const total = completedTxns.reduce((s, t) => s + t.amount, 0);
+    const buckets = new Map<string, { label: string; revenue: number }>();
+    const sorted = [...completedTxns].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    for (const t of sorted) {
+      const label = formatDate(t.createdAt);
+      const cur = buckets.get(label) ?? { label, revenue: 0 };
+      cur.revenue += t.amount;
+      buckets.set(label, cur);
+    }
+    return {
+      total,
+      series: Array.from(buckets.values()),
+    };
+  }, [transactions, miniRevRange, referenceNow]);
 
   const recentOrders = useMemo(
     () =>
@@ -681,13 +706,38 @@ export function AdminOverviewSection({
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 font-heading text-base font-bold">Revenue Trend (INR)</h3>
-              {ordersTrendData.length > 0 ? (
-                <RevenueAreaChart data={ordersTrendData} dataKey="revenue" />
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-heading text-base font-bold">Revenue Trend (INR)</h3>
+                  <p className="text-xs text-slate-500">
+                    Completed txns: <span className="font-bold text-slate-800 dark:text-slate-200">{formatCurrency(miniRevenueTrend.total)}</span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={miniRevRange}
+                    onChange={(e) => setMiniRevRange(e.target.value as typeof miniRevRange)}
+                    aria-label="Revenue trend time range"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="7d">Last 7 Days</option>
+                    <option value="30d">Last 30 Days</option>
+                    <option value="this_month">This Month</option>
+                  </select>
+                  <Link
+                    href="/finance"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                  >
+                    View Finance <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              </div>
+              {miniRevenueTrend.series.length > 0 ? (
+                <RevenueAreaChart data={miniRevenueTrend.series} dataKey="revenue" />
               ) : (
                 <EmptyState
                   title="No revenue trend data"
-                  description="No revenue records match the selected date range."
+                  description="No completed transactions match the selected time range."
                 />
               )}
             </div>

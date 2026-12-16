@@ -24,6 +24,7 @@ import { KPICard, EmptyState } from '@/components/ui/States';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Modal } from '@/components/ui/Modal';
 import { OrdersBarChart } from '@/components/charts/Charts';
+import { DeliveryRequestCard } from './DeliveryRequestCard';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { DeliveryIssue } from '@/types';
@@ -188,47 +189,35 @@ export function DeliveryPartnerDashboardView() {
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 {incomingRequests.map((req) => (
-                  <div key={req.id} className="rounded-2xl border border-orange-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                    <div className="flex items-center justify-between">
-                      <span className="font-heading text-base font-bold">{req.orderNumber}</span>
-                      <span className="rounded-xl bg-emerald-50 px-3 py-1 text-xs font-bold text-[#16A34A]">
-                        Earn {formatCurrency(req.earnings)}
-                      </span>
-                    </div>
-                    <div className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                      <p className="flex items-start gap-2">
-                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F97316]" />
-                        <span><strong>Pickup:</strong> {req.restaurantAddress.street}, {req.restaurantAddress.city}</span>
-                      </p>
-                      <p className="flex items-start gap-2">
-                        <Navigation className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A]" />
-                        <span><strong>Drop:</strong> {req.customerAddress.street}, {req.customerAddress.city} ({req.distance ?? 2.5} km)</span>
-                      </p>
-                    </div>
-                    <div className="mt-4 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const res = deliveryPartnerAccept(req.id, partner.id);
-                          if (res.ok) toast.success(res.message);
-                          else toast.error(res.message);
-                        }}
-                        className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#16A34A] py-2.5 text-xs font-bold text-white hover:bg-[#15803D]"
-                      >
-                        <Check className="h-4 w-4" /> Accept
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const res = deliveryPartnerReject(req.id, partner.id);
-                          toast.info(res.message);
-                        }}
-                        className="flex items-center justify-center gap-1 rounded-xl border border-rose-200 px-4 py-2.5 text-xs font-bold text-rose-600 hover:bg-rose-50"
-                      >
-                        <X className="h-4 w-4" /> Reject
-                      </button>
-                    </div>
-                  </div>
+                  <DeliveryRequestCard
+                    key={req.id}
+                    request={req}
+                    actions={
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = deliveryPartnerAccept(req.id, partner.id);
+                            if (res.ok) toast.success(res.message);
+                            else toast.error(res.message);
+                          }}
+                          className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#16A34A] py-2.5 text-xs font-bold text-white hover:bg-[#15803D]"
+                        >
+                          <Check className="h-4 w-4" /> Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = deliveryPartnerReject(req.id, partner.id);
+                            toast.info(res.message);
+                          }}
+                          className="flex items-center justify-center gap-1 rounded-xl border border-rose-200 px-4 py-2.5 text-xs font-bold text-rose-600 hover:bg-rose-50"
+                        >
+                          <X className="h-4 w-4" /> Reject
+                        </button>
+                      </>
+                    }
+                  />
                 ))}
               </div>
             )}

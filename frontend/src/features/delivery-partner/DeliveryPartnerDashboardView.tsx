@@ -445,6 +445,35 @@ export function DeliveryPartnerDashboardView() {
 
       {activeTab === 'earnings' && (
         <div className="space-y-6">
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+              Completed Delivery Earnings Summary
+            </h2>
+            {completedDeliveries.length === 0 ? (
+              <EmptyState
+                title="No completed deliveries yet"
+                description="Earnings from completed deliveries will appear here."
+              />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Total from Completed Deliveries
+                  </p>
+                  <p className="mt-1 font-heading text-2xl font-bold text-[#16A34A]">
+                    {formatCurrency(completedDeliveries.reduce((sum, d) => sum + d.earnings + (d.tip ?? 0), 0))}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-orange-50/80 px-4 py-2.5 text-right dark:bg-slate-800">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Completed Deliveries</p>
+                  <p className="font-heading text-lg font-bold text-slate-900 dark:text-white">
+                    {completedDeliveries.length}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="mb-4 font-heading text-base font-bold">7-Day Rider Earnings (INR)</h2>
             <OrdersBarChart data={RIDER_EARNINGS_SERIES} color="#16A34A" />

@@ -34,6 +34,7 @@ import { OrdersBarChart, RevenueAreaChart } from '@/components/charts/Charts';
 import { MenuScheduleModal, formatAvailabilitySchedule } from './MenuScheduleModal';
 import { BulkPriceUpdateModal } from './BulkPriceUpdateModal';
 import { ManageAddonsModal } from './ManageAddonsModal';
+import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { FoodItem, Order } from '@/types';
@@ -83,6 +84,7 @@ export function RestaurantDashboardView() {
 
   const myRestaurant = restaurants.find((r) => r.ownerId === user?.id) ?? restaurants[0];
   const restId = myRestaurant.id;
+  const activeHoliday = getActiveHoliday(myRestaurant.holidays);
 
   const [activeTab, setActiveTab] = useState('overview');
   const [orderFilter, setOrderFilter] = useState<'all' | 'incoming' | 'active' | 'completed' | 'cancelled'>('all');
@@ -269,27 +271,32 @@ export function RestaurantDashboardView() {
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
       headerActions={
-        <button
-          type="button"
-          onClick={() => {
-            exportToCSV(
-              `${myRestaurant.name.toLowerCase().replace(/\s+/g, '-')}-orders.csv`,
-              restOrders.map((o) => ({
-                orderNumber: o.orderNumber,
-                status: o.status,
-                subtotal: o.subtotal,
-                tax: o.tax,
-                total: o.total,
-                paymentMethod: o.paymentMethod,
-                createdAt: o.createdAt,
-              }))
-            );
-            toast.success('Exported restaurant orders CSV!');
-          }}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#F97316] hover:bg-[#F97316] hover:text-white dark:border-slate-700 dark:bg-slate-800"
-        >
-          <Download className="h-3.5 w-3.5" /> Export CSV
-        </button>
+        <div className="flex items-center gap-2">
+          {activeHoliday && (
+            <StatusBadge status="cancelled" label={`Temporarily Closed: ${activeHoliday.name}`} />
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              exportToCSV(
+                `${myRestaurant.name.toLowerCase().replace(/\s+/g, '-')}-orders.csv`,
+                restOrders.map((o) => ({
+                  orderNumber: o.orderNumber,
+                  status: o.status,
+                  subtotal: o.subtotal,
+                  tax: o.tax,
+                  total: o.total,
+                  paymentMethod: o.paymentMethod,
+                  createdAt: o.createdAt,
+                }))
+              );
+              toast.success('Exported restaurant orders CSV!');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#F97316] hover:bg-[#F97316] hover:text-white dark:border-slate-700 dark:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" /> Export CSV
+          </button>
+        </div>
       }
     >
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -858,29 +865,41 @@ export function RestaurantDashboardView() {
       )}
 
       {activeTab === 'hours' && (
-        <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="font-heading text-lg font-bold">Operating Hours</h2>
-          <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
-            {myRestaurant.openingHours.map((h, idx) => (
-              <div key={h.day} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                <span className="w-28 font-semibold">{h.day}</span>
-                <span className="text-slate-500">{h.isClosed ? 'Closed' : `${h.open} – ${h.close}`}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updated = myRestaurant.openingHours.map((day, i) =>
-                      i === idx ? { ...day, isClosed: !day.isClosed } : day
-                    );
-                    updateRestaurantProfile(restId, { openingHours: updated });
-                    toast.info(`Updated ${h.day} schedule`);
-                  }}
-                  className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold dark:border-slate-700"
-                >
-                  {h.isClosed ? 'Mark Open' : 'Mark Closed'}
-                </button>
-              </div>
-            ))}
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-heading text-lg font-bold">Operating Hours</h2>
+              {activeHoliday && (
+                <StatusBadge status="cancelled" label="Temporarily Closed (Holiday)" />
+              )}
+            </div>
+            <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+              {myRestaurant.openingHours.map((h, idx) => (
+                <div key={h.day} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                  <span className="w-28 font-semibold">{h.day}</span>
+                  <span className="text-slate-500">{h.isClosed ? 'Closed' : `${h.open} – ${h.close}`}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated = myRestaurant.openingHours.map((day, i) =>
+                        i === idx ? { ...day, isClosed: !day.isClosed } : day
+                      );
+                      updateRestaurantProfile(restId, { openingHours: updated });
+                      toast.info(`Updated ${h.day} schedule`);
+                    }}
+                    className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold dark:border-slate-700"
+                  >
+                    {h.isClosed ? 'Mark Open' : 'Mark Closed'}
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
+
+          <HolidayManagementSection
+            restaurant={myRestaurant}
+            onSaveHolidays={(holidays) => updateRestaurantProfile(restId, { holidays })}
+          />
         </div>
       )}
 

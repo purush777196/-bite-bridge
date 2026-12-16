@@ -1,0 +1,231 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  Flame,
+  Kanban,
+  Package,
+  User,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { DashboardLayout, type SidebarNavItem } from '@/components/layout/DashboardLayout';
+import { KPICard } from '@/components/ui/States';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { OrdersBarChart } from '@/components/charts/Charts';
+import { useAuthStore } from '@/stores/authStore';
+import { usePlatformStore } from '@/stores/platformStore';
+import type { KitchenOrderStatus } from '@/types';
+
+const PREP_STATS = [
+  { label: '09:00', orders: 12 },
+  { label: '12:00', orders: 38 },
+  { label: '15:00', orders: 21 },
+  { label: '19:00', orders: 46 },
+  { label: '21:00', orders: 34 },
+];
+
+export function KitchenDashboardView() {
+  const { user } = useAuthStore();
+  const { kitchenOrders, inventory, kitchenUpdateOrderStatus, updateInventoryQuantity } = usePlatformStore();
+
+  const [activeTab, setActiveTab] = useState('board');
+  const [tick, setTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const formatTimer = (startedAt?: string) => {
+    if (!startedAt) return '00:00';
+    const diffSec = Math.max(0, Math.floor((tick - new Date(startedAt).getTime()) / 1000));
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const pending = kitchenOrders.filter((k) => k.status === 'pending');
+  const preparing = kitchenOrders.filter((k) => k.status === 'preparing');
+  const ready = kitchenOrders.filter((k) => k.status === 'ready');
+  const completed = kitchenOrders.filter((k) => k.status === 'completed');
+
+  const delayedOrders = preparing.filter((k) => {
+    if (!k.startedAt) return false;
+    return tick - new Date(k.startedAt).getTime() > 15 * 60000;
+  });
+
+  const navItems: SidebarNavItem[] = [
+    { id: 'board', label: 'Kanban Order Board', icon: <Kanban className="h-4 w-4" />, badge: pending.length + preparing.length },
+    { id: 'ingredients', label: 'Ingredients & Stock', icon: <Package className="h-4 w-4" />, badge: inventory.filter((i) => i.status !== 'in_stock').length },
+    { id: 'stats', label: 'Kitchen Performance', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'profile', label: 'Staff Profile', icon: <User className="h-4 w-4" /> },
+  ];
+
+  const moveTicket = (id: string, nextStatus: KitchenOrderStatus) => {
+    const res = kitchenUpdateOrderStatus(id, nextStatus, user?.id ?? 'user-kitchen-1');
+    if (res.ok) toast.success(res.message);
+    else toast.error(res.message);
+  };
+
+  const columns: { key: KitchenOrderStatus; title: string; accent: string; actionLabel?: string; next?: KitchenOrderStatus }[] = [
+    { key: 'pending', title: 'New / Pending', accent: 'border-amber-400', actionLabel: 'Start Preparing', next: 'preparing' },
+    { key: 'preparing', title: 'Preparing', accent: 'border-[#F97316]', actionLabel: 'Mark Ready for Pickup', next: 'ready' },
+    { key: 'ready', title: 'Ready for Pickup', accent: 'border-purple-500', actionLabel: 'Complete Handover', next: 'completed' },
+    { key: 'completed', title: 'Completed', accent: 'border-[#16A34A]' },
+  ];
+
+  return (
+    <DashboardLayout
+      requiredRole="kitchen"
+      title="Kitchen Display System (KDS)"
+      subtitle="Live Kanban prep board synced with Restaurant Desk & Delivery Dispatch."
+      navItems={navItems}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+    >
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KPICard title="New Queue" value={pending.length} subtitle="Ready to fire" icon={<Clock className="h-5 w-5" />} accent="gold" />
+        <KPICard title="Cooking Now" value={preparing.length} subtitle={`${delayedOrders.length} delayed alert(s)`} icon={<Flame className="h-5 w-5" />} accent="orange" />
+        <KPICard title="Ready for Rider" value={ready.length} subtitle="Awaiting pickup" icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
+        <KPICard title="Avg Prep Time" value="15.4 min" subtitle="SLA target: 18 min" icon={<ChefHat className="h-5 w-5" />} accent="navy" />
+      </div>
+
+      {delayedOrders.length > 0 && (
+        <div className="mb-6 flex items-center gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm text-rose-800 dark:border-rose-900/40 dark:bg-rose-950/30 dark:text-rose-200">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
+          <span>
+            <strong>Delayed Order Alert:</strong> {delayedOrders.map((d) => d.orderNumber).join(', ')} exceeded 15-minute prep SLA!
+          </span>
+        </div>
+      )}
+
+      {activeTab === 'board' && (
+        <div className="grid gap-4 lg:grid-cols-4">
+          {columns.map((col) => {
+            const items = kitchenOrders.filter((k) => k.status === col.key);
+            return (
+              <div key={col.key} className={`rounded-2xl border-t-4 ${col.accent} border border-orange-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900`}>
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="font-heading text-sm font-bold text-slate-900 dark:text-white">{col.title}</h2>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold dark:bg-slate-800">{items.length}</span>
+                </div>
+
+                <div className="space-y-3">
+                  {items.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400 dark:border-slate-700">
+                      No tickets
+                    </p>
+                  ) : (
+                    items.map((ticket) => (
+                      <div key={ticket.id} className="rounded-xl border border-orange-100 bg-orange-50/40 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">{ticket.orderNumber}</span>
+                          <StatusBadge status={ticket.priority} />
+                        </div>
+
+                        {ticket.startedAt && ticket.status !== 'completed' && (
+                          <div className="mt-2 inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-[#FACC15]">
+                            <Clock className="h-3 w-3" /> {formatTimer(ticket.startedAt)}
+                          </div>
+                        )}
+
+                        <ul className="mt-2.5 space-y-1 text-xs text-slate-700 dark:text-slate-200">
+                          {ticket.items.map((it) => (
+                            <li key={it.id} className="font-medium">
+                              {it.quantity}× {it.name}
+                            </li>
+                          ))}
+                        </ul>
+
+                        {ticket.specialInstructions && (
+                          <p className="mt-2 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
+                            Note: {ticket.specialInstructions}
+                          </p>
+                        )}
+
+                        {col.next && col.actionLabel && (
+                          <button
+                            type="button"
+                            onClick={() => moveTicket(ticket.id, col.next!)}
+                            className="mt-3 w-full rounded-xl bg-[#F97316] py-2 text-xs font-bold text-white transition hover:bg-[#EA580C]"
+                          >
+                            {col.actionLabel}
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {activeTab === 'ingredients' && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {inventory.map((inv) => (
+            <div key={inv.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-start justify-between">
+                <div>
+                  <h3 className="font-heading text-sm font-bold">{inv.name}</h3>
+                  <p className="text-xs text-slate-500">{inv.quantity} {inv.unit} remaining</p>
+                </div>
+                <StatusBadge status={inv.status} />
+              </div>
+              <div className="mt-4 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateInventoryQuantity(inv.id, -inv.quantity);
+                    toast.warning(`${inv.name} flagged out of stock`);
+                  }}
+                  className="flex-1 rounded-xl border border-rose-200 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50"
+                >
+                  Mark Empty
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateInventoryQuantity(inv.id, 10);
+                    toast.success(`Restocked ${inv.name}`);
+                  }}
+                  className="flex-1 rounded-xl bg-[#16A34A] py-1.5 text-xs font-bold text-white"
+                >
+                  +10 Refill
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {activeTab === 'stats' && (
+        <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-4 font-heading text-base font-bold">Hourly Kitchen Throughput</h2>
+          <OrdersBarChart data={PREP_STATS} color="#F97316" height={300} />
+          <p className="mt-3 text-xs text-slate-500">
+            Completed today: {completed.length} tickets • Active pipeline: {pending.length + preparing.length + ready.length} tickets.
+          </p>
+        </div>
+      )}
+
+      {activeTab === 'profile' && (
+        <div className="max-w-md rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="font-heading text-lg font-bold">{user?.name}</h2>
+          <p className="text-sm text-[#F97316]">Head Chef • Spice & Saffron Kitchen</p>
+          <div className="mt-4 space-y-2 text-sm text-slate-600 dark:text-slate-300">
+            <p>Email: {user?.email}</p>
+            <p>Phone: {user?.phone}</p>
+            <p>Shift: Morning / Peak Lunch</p>
+          </div>
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}

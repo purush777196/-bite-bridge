@@ -1,0 +1,388 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Bike,
+  Download,
+  Map,
+  MapPin,
+  Route,
+  Settings,
+  Truck,
+  UserCheck,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { DashboardLayout, type SidebarNavItem } from '@/components/layout/DashboardLayout';
+import { KPICard, EmptyState } from '@/components/ui/States';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { DataTable, type Column } from '@/components/ui/DataTable';
+import { OrdersBarChart } from '@/components/charts/Charts';
+import { useAuthStore } from '@/stores/authStore';
+import { usePlatformStore } from '@/stores/platformStore';
+import type { Delivery } from '@/types';
+import { exportToCSV, formatCurrency } from '@/utils';
+
+const ZONE_CHART = [
+  { label: 'Indiranagar', orders: 24 },
+  { label: 'Koramangala', orders: 26 },
+  { label: 'MG Road', orders: 22 },
+  { label: 'Jayanagar', orders: 25 },
+];
+
+export function DeliveryManagerDashboardView() {
+  const { user } = useAuthStore();
+  const {
+    deliveries,
+    deliveryPartners,
+    deliveryZones,
+    users,
+    settings,
+    assignDeliveryPartner,
+    resolveDeliveryIssue,
+    addDeliveryZone,
+    updateDeliveryZone,
+    updatePlatformSettings,
+  } = usePlatformStore();
+
+  const [activeTab, setActiveTab] = useState('dispatch');
+  const [selectedPartnerMap, setSelectedPartnerMap] = useState<Record<string, string>>({});
+  const [newZone, setNewZone] = useState({ name: '', city: 'Bangalore', pincodes: '560001', baseFee: 30, estimatedTime: 25 });
+  const [autoAssign, setAutoAssign] = useState(settings.autoAssignDelivery);
+
+  const unassignedDeliveries = deliveries.filter((d) => !d.deliveryPartnerId && d.status !== 'delivered');
+  const activeDeliveries = deliveries.filter((d) => ['assigned', 'accepted', 'picked_up', 'out_for_delivery'].includes(d.status));
+  const issueDeliveries = deliveries.filter((d) => (d.issueReported && !d.issueReported.resolved) || d.status === 'failed');
+  const onlinePartners = deliveryPartners.filter((p) => p.isOnline);
+
+  const navItems: SidebarNavItem[] = [
+    { id: 'dispatch', label: 'Dispatch & Map', icon: <Map className="h-4 w-4" />, badge: unassignedDeliveries.length },
+    { id: 'partners', label: 'Delivery Partners', icon: <Bike className="h-4 w-4" /> },
+    { id: 'zones', label: 'Delivery Zones', icon: <MapPin className="h-4 w-4" /> },
+    { id: 'alerts', label: 'Alerts & Issues', icon: <AlertTriangle className="h-4 w-4" />, badge: issueDeliveries.length },
+    { id: 'routes', label: 'Route Optimization', icon: <Route className="h-4 w-4" /> },
+    { id: 'analytics', label: 'Fleet Analytics', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'settings', label: 'Dispatch Settings', icon: <Settings className="h-4 w-4" /> },
+  ];
+
+  const getPartnerName = (partnerId?: string) => {
+    if (!partnerId) return 'Unassigned';
+    const p = deliveryPartners.find((dp) => dp.id === partnerId);
+    const u = users.find((usr) => usr.id === p?.userId);
+    return u?.name ?? partnerId;
+  };
+
+  const columns: Column<Delivery>[] = [
+    { key: 'orderNumber', header: 'Order', render: (d) => <span className="font-heading font-bold">{d.orderNumber}</span> },
+    { key: 'route', header: 'Pickup → Drop', render: (d) => <span className="text-xs">{d.restaurantAddress.label} → {d.customerAddress.label}</span> },
+    { key: 'partner', header: 'Rider', render: (d) => <span className="text-xs font-semibold">{getPartnerName(d.deliveryPartnerId)}</span> },
+    { key: 'status', header: 'Status', render: (d) => <StatusBadge status={d.status} /> },
+    {
+      key: 'assign',
+      header: 'Assign / Reassign',
+      render: (d) =>
+        d.status === 'delivered' ? (
+          <span className="text-xs text-slate-400">Completed</span>
+        ) : (
+          <div className="flex items-center gap-2">
+            <select
+              value={selectedPartnerMap[d.id] ?? d.deliveryPartnerId ?? deliveryPartners[0]?.id ?? ''}
+              onChange={(e) => setSelectedPartnerMap({ ...selectedPartnerMap, [d.id]: e.target.value })}
+              className="rounded-lg border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+            >
+              {deliveryPartners.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {getPartnerName(p.id)} ({p.isOnline ? 'Online' : 'Offline'})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                const pid = selectedPartnerMap[d.id] ?? d.deliveryPartnerId ?? deliveryPartners[0]?.id;
+                if (!pid) return;
+                const res = assignDeliveryPartner(d.id, pid, user?.id ?? 'user-dm-1');
+                if (res.ok) toast.success(res.message);
+                else toast.error(res.message);
+              }}
+              className="rounded-lg bg-[#F97316] px-2.5 py-1 text-xs font-bold text-white"
+            >
+              Assign
+            </button>
+          </div>
+        ),
+    },
+  ];
+
+  return (
+    <DashboardLayout
+      requiredRole="delivery-manager"
+      title="Delivery Operations Center"
+      subtitle="Monitor live fleet movement, manually assign or reassign riders, and tune zone surge multipliers."
+      navItems={navItems}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      headerActions={
+        <button
+          type="button"
+          onClick={() => {
+            exportToCSV(
+              'delivery-operations-report.csv',
+              deliveries.map((d) => ({
+                orderNumber: d.orderNumber,
+                status: d.status,
+                rider: getPartnerName(d.deliveryPartnerId),
+                distanceKm: d.distance ?? 0,
+                earnings: d.earnings,
+              }))
+            );
+            toast.success('Exported delivery operations CSV!');
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#F97316]"
+        >
+          <Download className="h-3.5 w-3.5" /> Delivery Report
+        </button>
+      }
+    >
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KPICard title="Active Deliveries" value={activeDeliveries.length} subtitle="In flight right now" icon={<Truck className="h-5 w-5" />} accent="orange" />
+        <KPICard title="Pending Assignment" value={unassignedDeliveries.length} subtitle="Ready at kitchens" icon={<UserCheck className="h-5 w-5" />} accent="gold" />
+        <KPICard title="Online Fleet" value={`${onlinePartners.length}/${deliveryPartners.length}`} subtitle="Available riders" icon={<Bike className="h-5 w-5" />} accent="green" />
+        <KPICard title="SLA Alerts" value={issueDeliveries.length} subtitle="Delayed or issues" icon={<AlertTriangle className="h-5 w-5" />} accent="navy" />
+      </div>
+
+      {activeTab === 'dispatch' && (
+        <div className="space-y-6">
+          {/* Simulated Live Tracking Map */}
+          <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-[#0F172A] p-6 text-white">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#FACC15]">Simulated Live Fleet Radar</p>
+                <h2 className="font-heading text-lg font-bold">Bangalore Delivery Zones</h2>
+              </div>
+              <span className="rounded-full bg-[#16A34A]/20 px-3 py-1 text-xs font-semibold text-[#22C55E]">
+                ● {onlinePartners.length} Riders Active
+              </span>
+            </div>
+            <div className="relative mt-4 h-56 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/90">
+              <svg viewBox="0 0 600 220" className="h-full w-full" aria-hidden="true">
+                <path d="M0 55 H600 M0 110 H600 M0 165 H600 M120 0 V220 M240 0 V220 M360 0 V220 M480 0 V220" stroke="#1E293B" strokeWidth="1" />
+                <circle cx="150" cy="80" r="46" fill="#F97316" fillOpacity="0.12" stroke="#F97316" strokeDasharray="4 4" />
+                <circle cx="340" cy="120" r="55" fill="#16A34A" fillOpacity="0.12" stroke="#16A34A" strokeDasharray="4 4" />
+                <circle cx="480" cy="70" r="40" fill="#FACC15" fillOpacity="0.12" stroke="#FACC15" strokeDasharray="4 4" />
+                <circle cx="145" cy="75" r="7" fill="#F97316" />
+                <text x="158" y="79" fill="#FFF" fontSize="11">Karthik (Out for Delivery)</text>
+                <circle cx="330" cy="115" r="7" fill="#16A34A" />
+                <text x="342" y="119" fill="#FFF" fontSize="11">Suresh (Available)</text>
+                <circle cx="475" cy="72" r="7" fill="#94A3B8" />
+                <text x="488" y="76" fill="#94A3B8" fontSize="11">Manoj (Offline)</text>
+              </svg>
+            </div>
+          </div>
+
+          <DataTable
+            data={deliveries}
+            columns={columns}
+            rowKey={(d) => d.id}
+            searchPlaceholder="Search order number..."
+            searchFilter={(d, q) => d.orderNumber.toLowerCase().includes(q)}
+          />
+        </div>
+      )}
+
+      {activeTab === 'partners' && (
+        <div className="grid gap-4 md:grid-cols-3">
+          {deliveryPartners.map((p) => (
+            <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-start justify-between">
+                <div>
+                  <h3 className="font-heading text-base font-bold">{getPartnerName(p.id)}</h3>
+                  <p className="text-xs text-slate-500">{p.vehicleType.toUpperCase()} • {p.vehicleNumber}</p>
+                </div>
+                <StatusBadge status={p.isOnline ? 'online' : 'offline'} />
+              </div>
+              <div className="mt-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                <p>Zone: {p.currentZone}</p>
+                <p>Rating: {p.rating} ★ • {p.completedDeliveries} completed</p>
+                <p>Lifetime Earnings: {formatCurrency(p.earnings)}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {activeTab === 'zones' && (
+        <div className="space-y-5">
+          <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">
+            <input
+              placeholder="Zone Name"
+              value={newZone.name}
+              onChange={(e) => setNewZone({ ...newZone, name: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              placeholder="Pincodes (comma-sep)"
+              value={newZone.pincodes}
+              onChange={(e) => setNewZone({ ...newZone, pincodes: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              type="number"
+              placeholder="Base Fee ₹"
+              value={newZone.baseFee}
+              onChange={(e) => setNewZone({ ...newZone, baseFee: Number(e.target.value) })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              type="number"
+              placeholder="ETA min"
+              value={newZone.estimatedTime}
+              onChange={(e) => setNewZone({ ...newZone, estimatedTime: Number(e.target.value) })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!newZone.name.trim()) return;
+                addDeliveryZone({
+                  name: newZone.name,
+                  city: newZone.city,
+                  pincodes: newZone.pincodes.split(',').map((s) => s.trim()),
+                  baseFee: newZone.baseFee,
+                  estimatedTime: newZone.estimatedTime,
+                  activePartners: 8,
+                  isActive: true,
+                  surgeMultiplier: 1.0,
+                });
+                setNewZone({ name: '', city: 'Bangalore', pincodes: '560001', baseFee: 30, estimatedTime: 25 });
+                toast.success('Delivery zone added!');
+              }}
+              className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+            >
+              + Add Zone
+            </button>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {deliveryZones.map((z) => (
+              <div key={z.id} className="flex items-center justify-between rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                <div>
+                  <h3 className="font-heading text-sm font-bold">{z.name}</h3>
+                  <p className="text-xs text-slate-500">Pincodes: {z.pincodes.join(', ')} • Base {formatCurrency(z.baseFee)}</p>
+                  <p className="mt-1 text-xs font-semibold text-[#F97316]">Surge: {z.surgeMultiplier}x • {z.activePartners} riders</p>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateDeliveryZone(z.id, { surgeMultiplier: z.surgeMultiplier >= 1.5 ? 1.0 : 1.3 })}
+                    className="rounded-lg border border-orange-200 px-3 py-1 text-xs font-semibold text-[#F97316]"
+                  >
+                    Toggle Surge
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateDeliveryZone(z.id, { isActive: !z.isActive })}
+                    className={`rounded-lg px-3 py-1 text-xs font-bold text-white ${z.isActive ? 'bg-[#16A34A]' : 'bg-slate-500'}`}
+                  >
+                    {z.isActive ? 'Active' : 'Paused'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'alerts' && (
+        <div className="space-y-4">
+          {issueDeliveries.length === 0 ? (
+            <EmptyState title="Zero active delivery alerts" description="All ongoing dispatches are running within target SLA." />
+          ) : (
+            issueDeliveries.map((d) => (
+              <div key={d.id} className="flex items-center justify-between rounded-2xl border border-rose-200 bg-rose-50/70 p-5 dark:border-rose-900/40 dark:bg-rose-950/20">
+                <div>
+                  <h3 className="font-heading text-sm font-bold text-rose-800 dark:text-rose-200">
+                    {d.orderNumber} — {d.issueReported?.type.replaceAll('_', ' ') ?? 'Delayed'}
+                  </h3>
+                  <p className="text-xs text-rose-700 dark:text-rose-300">{d.issueReported?.description}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resolveDeliveryIssue(d.id);
+                    toast.success(`Resolved alert for ${d.orderNumber}`);
+                  }}
+                  className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white"
+                >
+                  Mark Resolved
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'routes' && (
+        <div className="rounded-2xl border border-orange-100 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-heading text-lg font-bold">Simulated Route Optimization Engine</h2>
+              <p className="text-xs text-slate-500">Batches nearby kitchen pickups to reduce empty rider kilometers.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => toast.success('Optimized active dispatch sequence: saved ~18% travel distance!')}
+              className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white"
+            >
+              Run Route Optimizer
+            </button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3 text-sm">
+            <div className="rounded-xl bg-orange-50/70 p-4 dark:bg-slate-800">
+              <p className="text-xs text-slate-500">Clustered Drops</p>
+              <p className="mt-1 font-heading text-xl font-bold">Indiranagar Loop</p>
+              <p className="text-xs text-[#16A34A]">Est. 4.2 mins saved/order</p>
+            </div>
+            <div className="rounded-xl bg-orange-50/70 p-4 dark:bg-slate-800">
+              <p className="text-xs text-slate-500">Avg Rider Idle Time</p>
+              <p className="mt-1 font-heading text-xl font-bold">3.8 mins</p>
+              <p className="text-xs text-slate-500">Down from 7.1 mins</p>
+            </div>
+            <div className="rounded-xl bg-orange-50/70 p-4 dark:bg-slate-800">
+              <p className="text-xs text-slate-500">On-Time SLA</p>
+              <p className="mt-1 font-heading text-xl font-bold">96.4%</p>
+              <p className="text-xs text-[#16A34A]">Target ≥ 94%</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'analytics' && (
+        <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-4 font-heading text-base font-bold">Average Delivery Time by Zone (Minutes)</h2>
+          <OrdersBarChart data={ZONE_CHART} color="#F97316" height={280} />
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="max-w-lg rounded-2xl border border-orange-100 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="font-heading text-lg font-bold">Dispatch Automation Settings</h2>
+          <label className="flex items-center justify-between rounded-xl border border-slate-200 p-4 text-sm dark:border-slate-700">
+            <span>Auto-assign nearest available rider when kitchen marks Ready</span>
+            <input type="checkbox" checked={autoAssign} onChange={(e) => setAutoAssign(e.target.checked)} className="accent-[#16A34A]" />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              updatePlatformSettings({ autoAssignDelivery: autoAssign }, user?.id ?? 'user-dm-1');
+              toast.success('Dispatch settings saved!');
+            }}
+            className="rounded-xl bg-[#F97316] px-5 py-2.5 text-sm font-bold text-white"
+          >
+            Save Settings
+          </button>
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}

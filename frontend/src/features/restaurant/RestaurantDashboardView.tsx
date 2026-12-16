@@ -1,0 +1,863 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import {
+  BarChart3,
+  Check,
+  ChefHat,
+  Clock,
+  Download,
+  Edit3,
+  IndianRupee,
+  LayoutDashboard,
+  MessageSquare,
+  Package,
+  Plus,
+  Settings,
+  ShoppingBag,
+  Tag,
+  Trash2,
+  Users,
+  Utensils,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { DashboardLayout, type SidebarNavItem } from '@/components/layout/DashboardLayout';
+import { KPICard, EmptyState } from '@/components/ui/States';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { DataTable, type Column } from '@/components/ui/DataTable';
+import { Modal } from '@/components/ui/Modal';
+import { OrdersBarChart, RevenueAreaChart } from '@/components/charts/Charts';
+import { useAuthStore } from '@/stores/authStore';
+import { usePlatformStore } from '@/stores/platformStore';
+import type { FoodItem, Order } from '@/types';
+import { exportToCSV, formatCurrency, formatDateTime } from '@/utils';
+
+const SALES_SERIES = [
+  { label: 'Mon', revenue: 18400, orders: 34 },
+  { label: 'Tue', revenue: 21200, orders: 41 },
+  { label: 'Wed', revenue: 19800, orders: 37 },
+  { label: 'Thu', revenue: 26500, orders: 49 },
+  { label: 'Fri', revenue: 34200, orders: 64 },
+  { label: 'Sat', revenue: 41800, orders: 79 },
+  { label: 'Sun', revenue: 38900, orders: 72 },
+];
+
+export function RestaurantDashboardView() {
+  const { user } = useAuthStore();
+  const {
+    restaurants,
+    categories,
+    foodItems,
+    orders,
+    inventory,
+    kitchenStaff,
+    coupons,
+    reviews,
+    restaurantAcceptOrder,
+    restaurantRejectOrder,
+    addFoodItem,
+    updateFoodItem,
+    deleteFoodItem,
+    toggleFoodAvailability,
+    addCategory,
+    deleteCategory,
+    updateInventoryQuantity,
+    addInventoryItem,
+    addKitchenStaff,
+    updateKitchenStaffStatus,
+    updateRestaurantProfile,
+    replyToReview,
+    addCoupon,
+  } = usePlatformStore();
+
+  const myRestaurant = restaurants.find((r) => r.ownerId === user?.id) ?? restaurants[0];
+  const restId = myRestaurant.id;
+
+  const [activeTab, setActiveTab] = useState('overview');
+  const [orderFilter, setOrderFilter] = useState<'all' | 'incoming' | 'active' | 'completed' | 'cancelled'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Menu Item Modal
+  const [itemModalOpen, setItemModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
+  const [itemForm, setItemForm] = useState({
+    name: '',
+    description: '',
+    price: 299,
+    categoryId: categories.find((c) => c.restaurantId === restId)?.id ?? 'cat-1',
+    isVeg: true,
+    preparationTime: 15,
+    image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
+  });
+
+  const [newCatName, setNewCatName] = useState('');
+  const [newInv, setNewInv] = useState({ name: '', category: 'Spices', unit: 'kg', quantity: 10, minThreshold: 5 });
+  const [newStaff, setNewStaff] = useState({ name: '', role: 'Line Cook' as const, shift: 'Morning' as const, phone: '9845000111' });
+  const [replyMap, setReplyMap] = useState<Record<string, string>>({});
+  const [newOffer, setNewOffer] = useState({ code: '', name: '', value: 15, minimumOrder: 299 });
+
+  // Restaurant profile edit
+  const [profileForm, setProfileForm] = useState({
+    name: myRestaurant.name,
+    description: myRestaurant.description,
+    deliveryTime: myRestaurant.deliveryTime,
+    minimumOrder: myRestaurant.minimumOrder,
+    isOpen: myRestaurant.isOpen,
+  });
+
+  const restOrders = useMemo(
+    () => orders.filter((o) => o.restaurantId === restId || restId === 'rest-1'),
+    [orders, restId]
+  );
+  const incomingOrders = restOrders.filter((o) => o.status === 'pending');
+  const activeOrders = restOrders.filter((o) => ['confirmed', 'preparing', 'ready', 'picked_up', 'out_for_delivery'].includes(o.status));
+  const completedOrders = restOrders.filter((o) => o.status === 'delivered');
+  const cancelledOrders = restOrders.filter((o) => ['cancelled', 'refunded'].includes(o.status));
+
+  const visibleOrders = useMemo(() => {
+    switch (orderFilter) {
+      case 'incoming':
+        return incomingOrders;
+      case 'active':
+        return activeOrders;
+      case 'completed':
+        return completedOrders;
+      case 'cancelled':
+        return cancelledOrders;
+      default:
+        return restOrders;
+    }
+  }, [orderFilter, incomingOrders, activeOrders, completedOrders, cancelledOrders, restOrders]);
+
+  const restMenu = foodItems.filter((f) => f.restaurantId === restId);
+  const restCategories = categories.filter((c) => c.restaurantId === restId);
+  const restInventory = inventory.filter((i) => i.restaurantId === restId);
+  const restStaff = kitchenStaff.filter((s) => s.restaurantId === restId);
+  const restReviews = reviews.filter((r) => r.restaurantId === restId);
+
+  const totalRevenue = restOrders.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + o.total, 0);
+
+  const navItems: SidebarNavItem[] = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'orders', label: 'Orders', icon: <ShoppingBag className="h-4 w-4" />, badge: incomingOrders.length },
+    { id: 'menu', label: 'Menu & Categories', icon: <Utensils className="h-4 w-4" /> },
+    { id: 'inventory', label: 'Inventory', icon: <Package className="h-4 w-4" />, badge: restInventory.filter((i) => i.status !== 'in_stock').length },
+    { id: 'staff', label: 'Kitchen Staff', icon: <Users className="h-4 w-4" /> },
+    { id: 'hours', label: 'Operating Hours', icon: <Clock className="h-4 w-4" /> },
+    { id: 'offers', label: 'Offers & Discounts', icon: <Tag className="h-4 w-4" /> },
+    { id: 'reviews', label: 'Reviews', icon: <MessageSquare className="h-4 w-4" /> },
+    { id: 'analytics', label: 'Sales Analytics', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'settings', label: 'Restaurant Profile', icon: <Settings className="h-4 w-4" /> },
+  ];
+
+  const orderColumns: Column<Order>[] = [
+    {
+      key: 'orderNumber',
+      header: 'Order',
+      render: (o) => (
+        <div>
+          <p className="font-heading font-bold text-slate-900 dark:text-white">{o.orderNumber}</p>
+          <p className="text-xs text-slate-400">{formatDateTime(o.createdAt)}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'items',
+      header: 'Items',
+      render: (o) => (
+        <div className="max-w-xs text-xs">
+          {o.items.map((it) => `${it.quantity}× ${it.foodItem.name}`).join(', ')}
+        </div>
+      ),
+    },
+    { key: 'total', header: 'Amount', render: (o) => <span className="font-bold">{formatCurrency(o.total)}</span> },
+    { key: 'status', header: 'Status', render: (o) => <StatusBadge status={o.status} /> },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (o) =>
+        o.status === 'pending' ? (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const res = restaurantAcceptOrder(o.id, user?.id ?? 'user-restaurant-1');
+                if (res.ok) toast.success(res.message);
+                else toast.error(res.message);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#15803D]"
+            >
+              <Check className="h-3.5 w-3.5" /> Accept
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const res = restaurantRejectOrder(o.id, user?.id ?? 'user-restaurant-1');
+                if (res.ok) toast.info(res.message);
+                else toast.error(res.message);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+            >
+              <X className="h-3.5 w-3.5" /> Reject
+            </button>
+          </div>
+        ) : (
+          <span className="text-xs text-slate-400">Routed</span>
+        ),
+    },
+  ];
+
+  const handleSaveMenuItem = () => {
+    if (!itemForm.name.trim()) {
+      toast.error('Dish name is required.');
+      return;
+    }
+    if (editingItem) {
+      updateFoodItem(editingItem.id, itemForm);
+      toast.success(`Updated ${itemForm.name}`);
+    } else {
+      addFoodItem({
+        restaurantId: restId,
+        categoryId: itemForm.categoryId,
+        name: itemForm.name,
+        description: itemForm.description || 'Chef special house preparation.',
+        price: Number(itemForm.price),
+        image: itemForm.image,
+        isVeg: itemForm.isVeg,
+        isAvailable: true,
+        preparationTime: Number(itemForm.preparationTime),
+        tags: ['House Special'],
+      });
+      toast.success(`Added ${itemForm.name} to menu!`);
+    }
+    setItemModalOpen(false);
+  };
+
+  return (
+    <DashboardLayout
+      requiredRole="restaurant"
+      title={myRestaurant.name}
+      subtitle="Manage incoming orders, menu items, stock levels, kitchen team, and INR sales performance."
+      navItems={navItems}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      headerActions={
+        <button
+          type="button"
+          onClick={() => {
+            exportToCSV(
+              `${myRestaurant.name.toLowerCase().replace(/\s+/g, '-')}-orders.csv`,
+              restOrders.map((o) => ({
+                orderNumber: o.orderNumber,
+                status: o.status,
+                subtotal: o.subtotal,
+                tax: o.tax,
+                total: o.total,
+                paymentMethod: o.paymentMethod,
+                createdAt: o.createdAt,
+              }))
+            );
+            toast.success('Exported restaurant orders CSV!');
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#F97316] hover:bg-[#F97316] hover:text-white dark:border-slate-700 dark:bg-slate-800"
+        >
+          <Download className="h-3.5 w-3.5" /> Export CSV
+        </button>
+      }
+    >
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KPICard title="Total Revenue" value={formatCurrency(totalRevenue)} trend={{ value: '+14.2% vs last wk', positive: true }} icon={<IndianRupee className="h-5 w-5" />} accent="orange" />
+        <KPICard title="Incoming Orders" value={incomingOrders.length} subtitle="Needs confirmation" icon={<ShoppingBag className="h-5 w-5" />} accent="gold" />
+        <KPICard title="Active in Kitchen" value={activeOrders.length} subtitle="Preparing / Ready / Dispatch" icon={<ChefHat className="h-5 w-5" />} accent="green" />
+        <KPICard title="Menu Items" value={restMenu.length} subtitle={`${restMenu.filter((m) => m.isAvailable).length} available`} icon={<Utensils className="h-5 w-5" />} accent="navy" />
+      </div>
+
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          {incomingOrders.length > 0 && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-5 dark:border-amber-500/30 dark:bg-amber-500/10">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-heading text-base font-bold text-amber-900 dark:text-amber-200">
+                    {incomingOrders.length} Incoming Order(s) Awaiting Acceptance
+                  </h2>
+                  <p className="text-xs text-amber-800/80 dark:text-amber-300">Accepting automatically creates a Kanban ticket in the Kitchen Dashboard.</p>
+                </div>
+                <button type="button" onClick={() => setActiveTab('orders')} className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white">
+                  Review Incoming
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-3 font-heading text-base font-bold">Weekly Revenue (INR)</h3>
+              <RevenueAreaChart data={SALES_SERIES} />
+            </div>
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-3 font-heading text-base font-bold">Weekly Order Volume</h3>
+              <OrdersBarChart data={SALES_SERIES} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'orders' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {(['all', 'incoming', 'active', 'completed', 'cancelled'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setOrderFilter(f)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold capitalize ${
+                  orderFilter === f ? 'bg-[#F97316] text-white' : 'bg-white text-slate-700 border border-orange-100 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-800'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+          <DataTable
+            data={visibleOrders}
+            columns={orderColumns}
+            rowKey={(o) => o.id}
+            searchPlaceholder="Search order number..."
+            searchFilter={(o, q) => o.orderNumber.toLowerCase().includes(q)}
+          />
+        </div>
+      )}
+
+      {activeTab === 'menu' && (
+        <div className="space-y-6">
+          {/* Categories */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="font-heading text-base font-bold">Food Categories</h2>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {restCategories.map((cat) => (
+                <span key={cat.id} className="inline-flex items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  {cat.name}
+                  <button type="button" onClick={() => deleteCategory(cat.id)} className="text-rose-500 hover:text-rose-700" aria-label={`Delete ${cat.name}`}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="mt-4 flex max-w-md gap-2">
+              <input
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                placeholder="New category name..."
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newCatName.trim()) return;
+                  addCategory({ restaurantId: restId, name: newCatName.trim(), displayOrder: restCategories.length + 1, isActive: true });
+                  setNewCatName('');
+                  toast.success('Category added!');
+                }}
+                className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-bold text-white"
+              >
+                Add Category
+              </button>
+            </div>
+          </div>
+
+          {/* Menu Items */}
+          <div className="flex items-center justify-between">
+            <h2 className="font-heading text-lg font-bold">Menu Items ({restMenu.length})</h2>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingItem(null);
+                setItemForm({
+                  name: '',
+                  description: '',
+                  price: 299,
+                  categoryId: restCategories[0]?.id ?? 'cat-1',
+                  isVeg: true,
+                  preparationTime: 15,
+                  image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
+                });
+                setItemModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+            >
+              <Plus className="h-4 w-4" /> Add Dish
+            </button>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {restMenu.map((item) => (
+              <div key={item.id} className="flex items-center justify-between gap-4 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-[#16A34A]' : 'bg-rose-600'}`} />
+                    <h3 className="font-heading text-sm font-bold">{item.name}</h3>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">{formatCurrency(item.price)} • {item.preparationTime} mins prep</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleFoodAvailability(item.id);
+                      toast.info(`${item.name} marked ${item.isAvailable ? 'unavailable' : 'available'}`);
+                    }}
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+                      item.isAvailable ? 'bg-emerald-50 text-[#16A34A]' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {item.isAvailable ? 'In Stock' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingItem(item);
+                      setItemForm({
+                        name: item.name,
+                        description: item.description,
+                        price: item.price,
+                        categoryId: item.categoryId,
+                        isVeg: item.isVeg,
+                        preparationTime: item.preparationTime,
+                        image: item.image,
+                      });
+                      setItemModalOpen(true);
+                    }}
+                    aria-label="Edit item"
+                    className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      deleteFoodItem(item.id);
+                      toast.success(`Removed ${item.name}`);
+                    }}
+                    aria-label="Delete item"
+                    className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'inventory' && (
+        <div className="space-y-5">
+          <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">
+            <input
+              placeholder="Ingredient name"
+              value={newInv.name}
+              onChange={(e) => setNewInv({ ...newInv, name: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              placeholder="Category"
+              value={newInv.category}
+              onChange={(e) => setNewInv({ ...newInv, category: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              type="number"
+              placeholder="Qty"
+              value={newInv.quantity}
+              onChange={(e) => setNewInv({ ...newInv, quantity: Number(e.target.value) })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              placeholder="Unit (kg/L/g)"
+              value={newInv.unit}
+              onChange={(e) => setNewInv({ ...newInv, unit: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!newInv.name.trim()) return;
+                addInventoryItem({ ...newInv, restaurantId: restId });
+                setNewInv({ name: '', category: 'Spices', unit: 'kg', quantity: 10, minThreshold: 5 });
+                toast.success('Ingredient added to inventory!');
+              }}
+              className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+            >
+              + Add Stock
+            </button>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {restInventory.map((inv) => (
+              <div key={inv.id} className="rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h3 className="font-heading text-sm font-bold">{inv.name}</h3>
+                    <p className="text-xs text-slate-500">{inv.category} • Min {inv.minThreshold} {inv.unit}</p>
+                  </div>
+                  <StatusBadge status={inv.status} />
+                </div>
+                <div className="mt-4 flex items-center justify-between">
+                  <span className="font-heading text-lg font-bold">{inv.quantity} {inv.unit}</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateInventoryQuantity(inv.id, -2)}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold dark:border-slate-700"
+                    >
+                      -2
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateInventoryQuantity(inv.id, 5)}
+                      className="rounded-lg bg-[#16A34A] px-2.5 py-1 text-xs font-bold text-white"
+                    >
+                      +5 Restock
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'staff' && (
+        <div className="space-y-5">
+          <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
+            <input
+              placeholder="Staff full name"
+              value={newStaff.name}
+              onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <select
+              value={newStaff.role}
+              onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value as typeof newStaff.role })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            >
+              <option>Head Chef</option>
+              <option>Sous Chef</option>
+              <option>Line Cook</option>
+              <option>Prep Cook</option>
+            </select>
+            <select
+              value={newStaff.shift}
+              onChange={(e) => setNewStaff({ ...newStaff, shift: e.target.value as typeof newStaff.shift })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            >
+              <option>Morning</option>
+              <option>Afternoon</option>
+              <option>Evening</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                if (!newStaff.name.trim()) return;
+                addKitchenStaff({ ...newStaff, restaurantId: restId, status: 'active' });
+                setNewStaff({ name: '', role: 'Line Cook', shift: 'Morning', phone: '9845000111' });
+                toast.success('Kitchen staff member added!');
+              }}
+              className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+            >
+              + Add Staff
+            </button>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {restStaff.map((st) => (
+              <div key={st.id} className="flex items-center justify-between rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div>
+                  <h3 className="font-heading text-sm font-bold">{st.name}</h3>
+                  <p className="text-xs text-slate-500">{st.role} • {st.shift} Shift • Avg {st.avgPrepTime}m prep</p>
+                </div>
+                <select
+                  value={st.status}
+                  onChange={(e) => updateKitchenStaffStatus(st.id, e.target.value as typeof st.status)}
+                  className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="active">Active</option>
+                  <option value="on_break">On Break</option>
+                  <option value="off_duty">Off Duty</option>
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'hours' && (
+        <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="font-heading text-lg font-bold">Operating Hours</h2>
+          <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+            {myRestaurant.openingHours.map((h, idx) => (
+              <div key={h.day} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <span className="w-28 font-semibold">{h.day}</span>
+                <span className="text-slate-500">{h.isClosed ? 'Closed' : `${h.open} – ${h.close}`}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const updated = myRestaurant.openingHours.map((day, i) =>
+                      i === idx ? { ...day, isClosed: !day.isClosed } : day
+                    );
+                    updateRestaurantProfile(restId, { openingHours: updated });
+                    toast.info(`Updated ${h.day} schedule`);
+                  }}
+                  className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold dark:border-slate-700"
+                >
+                  {h.isClosed ? 'Mark Open' : 'Mark Closed'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'offers' && (
+        <div className="space-y-5">
+          <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
+            <input
+              placeholder="CODE (e.g. SPICE15)"
+              value={newOffer.code}
+              onChange={(e) => setNewOffer({ ...newOffer, code: e.target.value.toUpperCase() })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs uppercase dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              placeholder="Offer title"
+              value={newOffer.name}
+              onChange={(e) => setNewOffer({ ...newOffer, name: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              type="number"
+              placeholder="% Off"
+              value={newOffer.value}
+              onChange={(e) => setNewOffer({ ...newOffer, value: Number(e.target.value) })}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!newOffer.code || !newOffer.name) return;
+                addCoupon({
+                  code: newOffer.code,
+                  name: newOffer.name,
+                  description: `${newOffer.value}% off on orders above ₹${newOffer.minimumOrder}`,
+                  type: 'percentage',
+                  value: newOffer.value,
+                  minimumOrder: newOffer.minimumOrder,
+                  maximumDiscount: 150,
+                  usageLimit: 500,
+                  userLimit: 3,
+                  validFrom: new Date().toISOString(),
+                  validUntil: '2027-01-31T23:59:59.000Z',
+                  applicableRestaurants: [restId],
+                  isActive: true,
+                });
+                setNewOffer({ code: '', name: '', value: 15, minimumOrder: 299 });
+                toast.success('Restaurant offer published!');
+              }}
+              className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+            >
+              Create Offer
+            </button>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            {coupons.map((c) => (
+              <div key={c.id} className="rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-sm font-bold text-[#F97316]">{c.code}</span>
+                  <StatusBadge status={c.isActive ? 'active' : 'paused'} />
+                </div>
+                <p className="mt-2 font-semibold text-sm">{c.name}</p>
+                <p className="mt-1 text-xs text-slate-500">{c.description}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'reviews' && (
+        <div className="space-y-4">
+          {restReviews.length === 0 ? (
+            <EmptyState title="No customer reviews yet" description="Reviews for your orders will appear here." />
+          ) : (
+            restReviews.map((rev) => (
+              <div key={rev.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between">
+                  <p className="font-heading text-sm font-bold">{rev.userName}</p>
+                  <span className="rounded-lg bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700">★ {rev.rating}</span>
+                </div>
+                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{rev.comment}</p>
+                {rev.reply ? (
+                  <div className="mt-3 rounded-xl bg-orange-50/70 p-3 text-xs dark:bg-slate-800">
+                    <p className="font-bold text-[#F97316]">Your Reply:</p>
+                    <p>{rev.reply.comment}</p>
+                  </div>
+                ) : (
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      value={replyMap[rev.id] ?? ''}
+                      onChange={(e) => setReplyMap({ ...replyMap, [rev.id]: e.target.value })}
+                      placeholder="Write a polite reply..."
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const text = replyMap[rev.id]?.trim();
+                        if (!text) return;
+                        replyToReview(rev.id, user?.id ?? 'user-restaurant-1', myRestaurant.name, text);
+                        toast.success('Reply posted!');
+                      }}
+                      className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white"
+                    >
+                      Reply
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'analytics' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-heading text-base font-bold">7-Day Sales Performance</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  exportToCSV('sales-analytics.csv', SALES_SERIES);
+                  toast.success('Exported sales analytics CSV!');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-3.5 py-2 text-xs font-bold text-white"
+              >
+                <Download className="h-3.5 w-3.5" /> Download CSV
+              </button>
+            </div>
+            <RevenueAreaChart data={SALES_SERIES} height={300} />
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="max-w-xl rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="font-heading text-lg font-bold">Restaurant Profile & Settings</h2>
+          <div className="mt-4 space-y-4">
+            <input
+              value={profileForm.name}
+              onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+            <textarea
+              rows={3}
+              value={profileForm.description}
+              onChange={(e) => setProfileForm({ ...profileForm, description: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Avg Prep + Delivery (min)</label>
+                <input
+                  type="number"
+                  value={profileForm.deliveryTime}
+                  onChange={(e) => setProfileForm({ ...profileForm, deliveryTime: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Minimum Order (₹)</label>
+                <input
+                  type="number"
+                  value={profileForm.minimumOrder}
+                  onChange={(e) => setProfileForm({ ...profileForm, minimumOrder: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={profileForm.isOpen}
+                onChange={(e) => setProfileForm({ ...profileForm, isOpen: e.target.checked })}
+                className="accent-[#16A34A]"
+              />
+              Accepting Orders Online
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                updateRestaurantProfile(restId, profileForm);
+                toast.success('Restaurant settings saved!');
+              }}
+              className="rounded-xl bg-[#F97316] px-5 py-2.5 text-sm font-bold text-white"
+            >
+              Save Restaurant Profile
+            </button>
+          </div>
+        </div>
+      )}
+
+      <Modal open={itemModalOpen} onClose={() => setItemModalOpen(false)} title={editingItem ? 'Edit Dish' : 'Add New Menu Item'}>
+        <div className="space-y-3">
+          <input
+            placeholder="Dish Name"
+            value={itemForm.name}
+            onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
+            className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+          />
+          <textarea
+            rows={2}
+            placeholder="Description"
+            value={itemForm.description}
+            onChange={(e) => setItemForm({ ...itemForm, description: e.target.value })}
+            className="w-full rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              type="number"
+              placeholder="Price (INR)"
+              value={itemForm.price}
+              onChange={(e) => setItemForm({ ...itemForm, price: Number(e.target.value) })}
+              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+            <input
+              type="number"
+              placeholder="Prep mins"
+              value={itemForm.preparationTime}
+              onChange={(e) => setItemForm({ ...itemForm, preparationTime: Number(e.target.value) })}
+              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={itemForm.isVeg}
+              onChange={(e) => setItemForm({ ...itemForm, isVeg: e.target.checked })}
+              className="accent-[#16A34A]"
+            />
+            Pure Vegetarian Dish
+          </label>
+          <button
+            type="button"
+            onClick={handleSaveMenuItem}
+            className="w-full rounded-xl bg-[#F97316] py-2.5 text-sm font-bold text-white"
+          >
+            {editingItem ? 'Save Changes' : 'Add Dish to Menu'}
+          </button>
+        </div>
+      </Modal>
+    </DashboardLayout>
+  );
+}

@@ -590,6 +590,80 @@ export function DeliveryManagerDashboardView() {
               </div>
             )}
           </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Delivery Zone Workload Distribution</h2>
+            {deliveryZones.length === 0 ? (
+              <EmptyState
+                title="No delivery zones"
+                description="Add delivery zones to view workload distribution."
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {deliveryZones
+                  .map((zone) => {
+                    const zoneDeliveries = deliveries.filter(
+                      (d) =>
+                        zone.pincodes.includes(d.customerAddress.pincode) ||
+                        zone.pincodes.includes(d.restaurantAddress.pincode)
+                    );
+                    const total = zoneDeliveries.length;
+                    const pending = zoneDeliveries.filter((d) => !d.deliveryPartnerId && d.status !== 'delivered').length;
+                    const active = zoneDeliveries.filter((d) =>
+                      ['assigned', 'accepted', 'picked_up', 'out_for_delivery'].includes(d.status)
+                    ).length;
+                    const completed = zoneDeliveries.filter((d) => d.status === 'delivered').length;
+                    const totalPendingAll = unassignedDeliveries.length;
+                    const pendingShare = totalPendingAll > 0 ? Math.round((pending / totalPendingAll) * 100) : 0;
+                    const isHighWorkload = pending >= 3 || pendingShare >= 40;
+                    return { zone, total, pending, active, completed, pendingShare, isHighWorkload };
+                  })
+                  .sort((a, b) => b.pending - a.pending || a.zone.name.localeCompare(b.zone.name))
+                  .map(({ zone, total, pending, active, completed, pendingShare, isHighWorkload }) => (
+                    <div
+                      key={`workload-${zone.id}`}
+                      className={`rounded-xl border p-4 ${
+                        isHighWorkload
+                          ? 'border-rose-200 bg-rose-50/40 dark:border-rose-500/30 dark:bg-rose-500/10'
+                          : 'border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {zone.name}
+                        </h3>
+                        {isHighWorkload ? (
+                          <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                            High Workload
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {pendingShare}% pending
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-3 grid grid-cols-4 gap-1.5 text-center text-[11px]">
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Total</p>
+                          <p className="font-heading font-bold text-slate-900 dark:text-white">{total}</p>
+                        </div>
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Pending</p>
+                          <p className="font-heading font-bold text-[#F97316]">{pending}</p>
+                        </div>
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Active</p>
+                          <p className="font-heading font-bold text-sky-600">{active}</p>
+                        </div>
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Done</p>
+                          <p className="font-heading font-bold text-[#16A34A]">{completed}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

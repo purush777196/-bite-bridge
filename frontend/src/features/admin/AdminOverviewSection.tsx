@@ -1,0 +1,603 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowUpRight,
+  Bike,
+  Calendar,
+  CheckCircle2,
+  IndianRupee,
+  RefreshCw,
+  ShoppingBag,
+  Store,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import {
+  CategoryPieChart,
+  OrdersBarChart,
+  RevenueAreaChart,
+} from '@/components/charts/Charts';
+import { EmptyState, ErrorState, KPICard, LoadingSkeleton } from '@/components/ui/States';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import type {
+  AuditLog,
+  DeliveryPartner,
+  Order,
+  Restaurant,
+  Transaction,
+  User,
+} from '@/types';
+import { formatCurrency, formatDate, formatDateTime } from '@/utils';
+
+export type DateRangeOption = '7d' | '30d' | '90d' | 'all';
+
+interface AdminOverviewSectionProps {
+  adminName?: string;
+  users: User[];
+  restaurants: Restaurant[];
+  deliveryPartners: DeliveryPartner[];
+  orders: Order[];
+  transactions: Transaction[];
+  auditLogs: AuditLog[];
+  onNavigateTab: (tabId: string) => void;
+}
+
+const DATE_RANGE_LABELS: Record<DateRangeOption, string> = {
+  '7d': 'Last 7 Days',
+  '30d': 'Last 30 Days',
+  '90d': 'Last 90 Days',
+  all: 'All Time',
+};
+
+const DATE_RANGE_DAYS: Record<Exclude<DateRangeOption, 'all'>, number> = {
+  '7d': 7,
+  '30d': 30,
+  '90d': 90,
+};
+
+function isWithinDateRange(isoDate: string, range: DateRangeOption, referenceNow: number): boolean {
+  if (range === 'all') return true;
+  const parsed = new Date(isoDate).getTime();
+  if (Number.isNaN(parsed)) return true;
+  const cutoff = referenceNow - DATE_RANGE_DAYS[range] * 24 * 60 * 60 * 1000;
+  return parsed >= cutoff;
+}
+
+export function AdminOverviewSection({
+  adminName,
+  users,
+  restaurants,
+  deliveryPartners,
+  orders,
+  transactions,
+  auditLogs,
+  onNavigateTab,
+}: AdminOverviewSectionProps) {
+  const [dateRange, setDateRange] = useState<DateRangeOption>('30d');
+  const [statusChartFilter, setStatusChartFilter] = useState<'all' | 'active' | 'completed'>('all');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [hasError, setHasError] = useState(false);
+
+  // Use the latest timestamp across mock records as reference so date filters work deterministically on mock data
+  const referenceNow = useMemo(() => {
+    const timestamps = [
+      ...orders.map((o) => new Date(o.createdAt).getTime()),
+      ...users.map((u) => new Date(u.createdAt).getTime()),
+      ...transactions.map((t) => new Date(t.createdAt).getTime()),
+    ].filter((t) => !Number.isNaN(t));
+    return timestamps.length > 0 ? Math.max(...timestamps) : Date.now();
+  }, [orders, users, transactions]);
+
+  const filteredOrders = useMemo(
+    () => orders.filter((o) => isWithinDateRange(o.createdAt, dateRange, referenceNow)),
+    [orders, dateRange, referenceNow]
+  );
+
+  const filteredTransactions = useMemo(
+    () => transactions.filter((t) => isWithinDateRange(t.createdAt, dateRange, referenceNow)),
+    [transactions, dateRange, referenceNow]
+  );
+
+  const filteredUsers = useMemo(
+    () => users.filter((u) => isWithinDateRange(u.createdAt, dateRange, referenceNow)),
+    [users, dateRange, referenceNow]
+  );
+
+  const customers = useMemo(
+    () => filteredUsers.filter((u) => u.role === 'customer'),
+    [filteredUsers]
+  );
+
+  const activeRestaurants = useMemo(
+    () => restaurants.filter((r) => r.isVerified && r.isOpen),
+    [restaurants]
+  );
+
+  const successfulDeliveries = useMemo(
+    () => filteredOrders.filter((o) => o.status === 'delivered').length,
+    [filteredOrders]
+  );
+
+  const totalRevenue = useMemo(
+    () =>
+      filteredTransactions
+        .filter((t) => t.status === 'completed')
+        .reduce((sum, t) => sum + t.amount, 0),
+    [filteredTransactions]
+  );
+
+  const ordersTrendData = useMemo(() => {
+    const buckets = new Map<string, { label: string; orders: number; revenue: number }>();
+    const sorted = [...filteredOrders].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    for (const order of sorted) {
+      if (statusChartFilter === 'active' && ['delivered', 'cancelled'].includes(order.status)) {
+        continue;
+      }
+      if (statusChartFilter === 'completed' && order.status !== 'delivered') {
+        continue;
+      }
+      const label = formatDate(order.createdAt);
+      const existing = buckets.get(label) ?? { label, orders: 0, revenue: 0 };
+      existing.orders += 1;
+      existing.revenue += order.total;
+      buckets.set(label, existing);
+    }
+    return Array.from(buckets.values());
+  }, [filteredOrders, statusChartFilter]);
+
+  const orderStatusData = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const order of filteredOrders) {
+      const key = order.status.replace(/_/g, ' ');
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([name, value]) => ({
+      name: name.charAt(0).toUpperCase() + name.slice(1),
+      value,
+    }));
+  }, [filteredOrders]);
+
+  const restaurantPerformanceData = useMemo(() => {
+    const perf = new Map<string, { label: string; orders: number }>();
+    for (const r of restaurants) {
+      perf.set(r.id, { label: r.name.split(' ').slice(0, 2).join(' '), orders: 0 });
+    }
+    for (const order of filteredOrders) {
+      const entry = perf.get(order.restaurantId);
+      if (entry) {
+        entry.orders += 1;
+      }
+    }
+    return Array.from(perf.values())
+      .sort((a, b) => b.orders - a.orders)
+      .slice(0, 6);
+  }, [restaurants, filteredOrders]);
+
+  const recentOrders = useMemo(
+    () =>
+      [...filteredOrders]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 4),
+    [filteredOrders]
+  );
+
+  const recentRegistrations = useMemo(
+    () =>
+      [...filteredUsers]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 4),
+    [filteredUsers]
+  );
+
+  const recentRestaurantActivity = useMemo(
+    () => restaurants.slice(0, 4),
+    [restaurants]
+  );
+
+  const recentEvents = useMemo(
+    () =>
+      [...auditLogs]
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+        .slice(0, 4),
+    [auditLogs]
+  );
+
+  const handleRefresh = () => {
+    setIsRefreshing(true);
+    setHasError(false);
+    setTimeout(() => setIsRefreshing(false), 300);
+  };
+
+  if (hasError) {
+    return (
+      <ErrorState
+        title="Unable to load overview metrics"
+        description="Simulated dashboard metrics encountered an error. Please retry."
+        onRetry={handleRefresh}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Welcome Header & Date Range Controls */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-heading text-lg font-bold text-slate-900 dark:text-white">
+              Welcome back, {adminName ?? 'Super Admin'}
+            </h2>
+            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#F97316]">
+              Simulated Demo Data
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Platform-wide operational overview for {DATE_RANGE_LABELS[dateRange].toLowerCase()}.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Date range filter"
+            className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800"
+          >
+            {(['7d', '30d', '90d', 'all'] as DateRangeOption[]).map((range) => (
+              <button
+                key={range}
+                type="button"
+                onClick={() => setDateRange(range)}
+                aria-pressed={dateRange === range}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  dateRange === range
+                    ? 'bg-[#F97316] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                {range === 'all' && <Calendar className="h-3.5 w-3.5" />}
+                {DATE_RANGE_LABELS[range]}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleRefresh}
+            aria-label="Refresh overview metrics"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {isRefreshing ? (
+        <LoadingSkeleton rows={4} />
+      ) : (
+        <>
+          {/* 6 Clickable Platform KPI Cards */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('orders')}
+              className="text-left transition hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#F97316] rounded-2xl"
+              aria-label="View Total Orders"
+            >
+              <KPICard
+                title="Total Orders"
+                value={filteredOrders.length}
+                subtitle={DATE_RANGE_LABELS[dateRange]}
+                icon={<ShoppingBag className="h-5 w-5" />}
+                accent="gold"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('customers')}
+              className="text-left transition hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#F97316] rounded-2xl"
+              aria-label="View Total Customers"
+            >
+              <KPICard
+                title="Total Customers"
+                value={customers.length}
+                subtitle="Registered accounts"
+                icon={<Users className="h-5 w-5" />}
+                accent="navy"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('restaurants')}
+              className="text-left transition hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#F97316] rounded-2xl"
+              aria-label="View Active Restaurants"
+            >
+              <KPICard
+                title="Active Restaurants"
+                value={activeRestaurants.length}
+                subtitle={`of ${restaurants.length} total`}
+                icon={<Store className="h-5 w-5" />}
+                accent="orange"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('partners')}
+              className="text-left transition hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#F97316] rounded-2xl"
+              aria-label="View Registered Delivery Partners"
+            >
+              <KPICard
+                title="Delivery Partners"
+                value={deliveryPartners.length}
+                subtitle="Registered fleet"
+                icon={<Bike className="h-5 w-5" />}
+                accent="green"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('analytics')}
+              className="text-left transition hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#F97316] rounded-2xl"
+              aria-label="View Total Revenue"
+            >
+              <KPICard
+                title="Total Revenue"
+                value={formatCurrency(totalRevenue)}
+                subtitle="Completed txns"
+                icon={<IndianRupee className="h-5 w-5" />}
+                accent="green"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('orders')}
+              className="text-left transition hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#F97316] rounded-2xl"
+              aria-label="View Successful Deliveries"
+            >
+              <KPICard
+                title="Successful Deliveries"
+                value={successfulDeliveries}
+                subtitle={
+                  filteredOrders.length > 0
+                    ? `${Math.round((successfulDeliveries / filteredOrders.length) * 100)}% completion`
+                    : 'No orders'
+                }
+                icon={<CheckCircle2 className="h-5 w-5" />}
+                accent="navy"
+              />
+            </button>
+          </div>
+
+          {/* Dashboard Charts */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-heading text-base font-bold">Orders Trend</h3>
+                <select
+                  value={statusChartFilter}
+                  onChange={(e) => setStatusChartFilter(e.target.value as typeof statusChartFilter)}
+                  aria-label="Filter orders trend by status"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="all">All Orders</option>
+                  <option value="active">Active Only</option>
+                  <option value="completed">Delivered Only</option>
+                </select>
+              </div>
+              {ordersTrendData.length > 0 ? (
+                <OrdersBarChart data={ordersTrendData} dataKey="orders" />
+              ) : (
+                <EmptyState
+                  title="No order trend data"
+                  description="No orders match the selected date range and status filter."
+                />
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-3 font-heading text-base font-bold">Revenue Trend (INR)</h3>
+              {ordersTrendData.length > 0 ? (
+                <RevenueAreaChart data={ordersTrendData} dataKey="revenue" />
+              ) : (
+                <EmptyState
+                  title="No revenue trend data"
+                  description="No revenue records match the selected date range."
+                />
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-3 font-heading text-base font-bold">Order Status Distribution</h3>
+              {orderStatusData.length > 0 ? (
+                <CategoryPieChart data={orderStatusData} />
+              ) : (
+                <EmptyState
+                  title="No order status data"
+                  description="No orders found in the selected period."
+                />
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-3 font-heading text-base font-bold">Restaurant Performance (Orders)</h3>
+              {restaurantPerformanceData.length > 0 ? (
+                <OrdersBarChart data={restaurantPerformanceData} dataKey="orders" />
+              ) : (
+                <EmptyState
+                  title="No restaurant performance data"
+                  description="No restaurant orders found in the selected period."
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Recent Activity */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* Recent Orders */}
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold">Recent Orders</h3>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('orders')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View all <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {recentOrders.length > 0 ? (
+                <div className="space-y-3">
+                  {recentOrders.map((o) => (
+                    <div
+                      key={o.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 dark:border-slate-800"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                          {o.orderNumber} • {o.restaurantName}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {o.customerName} • {formatDateTime(o.createdAt)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-xs font-bold">{formatCurrency(o.total)}</span>
+                        <StatusBadge status={o.status} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState title="No recent orders" description="No orders in this date range." />
+              )}
+            </div>
+
+            {/* Recent Registrations */}
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold">Recent Registrations</h3>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('users')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  Manage users <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {recentRegistrations.length > 0 ? (
+                <div className="space-y-3">
+                  {recentRegistrations.map((u) => (
+                    <div
+                      key={u.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 dark:border-slate-800"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-[#F97316] dark:bg-slate-800">
+                          <UserPlus className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                            {u.name}
+                          </p>
+                          <p className="truncate text-xs text-slate-500">
+                            {u.role} • {formatDate(u.createdAt)}
+                          </p>
+                        </div>
+                      </div>
+                      <StatusBadge
+                        status={u.isActive ? 'active' : 'suspended'}
+                        label={u.isActive ? 'Active' : 'Suspended'}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState title="No recent registrations" description="No new users in this date range." />
+              )}
+            </div>
+
+            {/* Recent Restaurant Activity */}
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold">Restaurant Activity</h3>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  Review KYC <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="space-y-3">
+                {recentRestaurantActivity.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 dark:border-slate-800"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        {r.name}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {r.address.city} • Commission {r.commissionRate}%
+                      </p>
+                    </div>
+                    <StatusBadge
+                      status={r.isVerified ? 'approved' : 'pending'}
+                      label={r.isVerified ? 'Verified' : 'Pending KYC'}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Important Platform Events */}
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold">Important Platform Events</h3>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('audit')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  Audit logs <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {recentEvents.length > 0 ? (
+                <div className="space-y-3">
+                  {recentEvents.map((log) => (
+                    <div
+                      key={log.id}
+                      className="flex items-start gap-2.5 rounded-xl border border-slate-100 p-3 dark:border-slate-800"
+                    >
+                      <Activity className="mt-0.5 h-4 w-4 shrink-0 text-[#F97316]" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                          {log.action}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {log.actorName} • {formatDateTime(log.timestamp)}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState title="No platform events" description="No recent audit events recorded." />
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

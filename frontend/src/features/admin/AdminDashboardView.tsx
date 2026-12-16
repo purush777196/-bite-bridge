@@ -26,6 +26,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { CategoryPieChart, RevenueAreaChart } from '@/components/charts/Charts';
+import { AdminOverviewSection } from '@/features/admin/AdminOverviewSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
@@ -200,23 +201,16 @@ export function AdminDashboardView() {
       </div>
 
       {activeTab === 'overview' && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="mb-3 font-heading text-base font-bold">Platform GMV Growth (INR)</h2>
-            <RevenueAreaChart data={PLATFORM_SERIES} />
-          </div>
-          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="mb-3 font-heading text-base font-bold">Ecosystem Breakdown</h2>
-            <CategoryPieChart
-              data={[
-                { name: 'Customers', value: customers.length * 10 },
-                { name: 'Restaurants', value: restaurants.length * 10 },
-                { name: 'Delivery Fleet', value: deliveryPartners.length * 10 },
-                { name: 'Internal Ops', value: staffUsers.length * 5 },
-              ]}
-            />
-          </div>
-        </div>
+        <AdminOverviewSection
+          adminName={user?.name}
+          users={users}
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          orders={orders}
+          transactions={transactions}
+          auditLogs={auditLogs}
+          onNavigateTab={setActiveTab}
+        />
       )}
 
       {activeTab === 'users' && (

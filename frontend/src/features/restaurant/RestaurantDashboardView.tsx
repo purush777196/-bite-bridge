@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import {
   BarChart3,
+  CalendarClock,
   Check,
   ChefHat,
   Clock,
@@ -28,6 +29,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { Modal } from '@/components/ui/Modal';
 import { OrdersBarChart, RevenueAreaChart } from '@/components/charts/Charts';
+import { MenuScheduleModal, formatAvailabilitySchedule } from './MenuScheduleModal';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { FoodItem, Order } from '@/types';
@@ -60,6 +62,7 @@ export function RestaurantDashboardView() {
     updateFoodItem,
     deleteFoodItem,
     toggleFoodAvailability,
+    updateFoodAvailabilitySchedule,
     addCategory,
     deleteCategory,
     updateInventoryQuantity,
@@ -81,6 +84,7 @@ export function RestaurantDashboardView() {
   // Menu Item Modal
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
+  const [scheduleItemId, setScheduleItemId] = useState<string | null>(null);
   const [itemForm, setItemForm] = useState({
     name: '',
     description: '',
@@ -394,62 +398,104 @@ export function RestaurantDashboardView() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
-            {restMenu.map((item) => (
-              <div key={item.id} className="flex items-center justify-between gap-4 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-[#16A34A]' : 'bg-rose-600'}`} />
-                    <h3 className="font-heading text-sm font-bold">{item.name}</h3>
+            {restMenu.map((item) => {
+              const schedule = item.availabilitySchedule;
+              return (
+                <div key={item.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-[#16A34A]' : 'bg-rose-600'}`} />
+                        <h3 className="font-heading text-sm font-bold">{item.name}</h3>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">{formatCurrency(item.price)} • {item.preparationTime} mins prep</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleFoodAvailability(item.id);
+                          toast.info(`${item.name} marked ${item.isAvailable ? 'unavailable' : 'available'}`);
+                        }}
+                        className={`rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+                          item.isAvailable ? 'bg-emerald-50 text-[#16A34A]' : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {item.isAvailable ? 'In Stock' : 'Off'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingItem(item);
+                          setItemForm({
+                            name: item.name,
+                            description: item.description,
+                            price: item.price,
+                            categoryId: item.categoryId,
+                            isVeg: item.isVeg,
+                            preparationTime: item.preparationTime,
+                            image: item.image,
+                          });
+                          setItemModalOpen(true);
+                        }}
+                        aria-label="Edit item"
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteFoodItem(item.id);
+                          toast.success(`Removed ${item.name}`);
+                        }}
+                        aria-label="Delete item"
+                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">{formatCurrency(item.price)} • {item.preparationTime} mins prep</p>
+
+                  {/* Availability Schedule Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium ${
+                        schedule
+                          ? schedule.alwaysAvailable
+                            ? 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-500/15'
+                            : 'bg-orange-50 text-[#F97316] dark:bg-orange-500/15'
+                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                      {formatAvailabilitySchedule(schedule)}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setScheduleItemId(item.id)}
+                        className="rounded-lg border border-orange-200 px-2.5 py-1 font-semibold text-[#F97316] transition hover:bg-orange-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                      >
+                        {schedule ? 'Edit Schedule' : 'Schedule'}
+                      </button>
+                      {schedule && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateFoodAvailabilitySchedule(item.id, undefined);
+                            toast.info(`Removed availability schedule for ${item.name}`);
+                          }}
+                          className="rounded-lg border border-rose-200 px-2 py-1 font-semibold text-rose-600 transition hover:bg-rose-50 dark:border-rose-900/40 dark:hover:bg-rose-950/30"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toggleFoodAvailability(item.id);
-                      toast.info(`${item.name} marked ${item.isAvailable ? 'unavailable' : 'available'}`);
-                    }}
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-bold ${
-                      item.isAvailable ? 'bg-emerald-50 text-[#16A34A]' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {item.isAvailable ? 'In Stock' : 'Off'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingItem(item);
-                      setItemForm({
-                        name: item.name,
-                        description: item.description,
-                        price: item.price,
-                        categoryId: item.categoryId,
-                        isVeg: item.isVeg,
-                        preparationTime: item.preparationTime,
-                        image: item.image,
-                      });
-                      setItemModalOpen(true);
-                    }}
-                    aria-label="Edit item"
-                    className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      deleteFoodItem(item.id);
-                      toast.success(`Removed ${item.name}`);
-                    }}
-                    aria-label="Delete item"
-                    className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -858,6 +904,20 @@ export function RestaurantDashboardView() {
           </button>
         </div>
       </Modal>
+
+      <MenuScheduleModal
+        item={restMenu.find((m) => m.id === scheduleItemId) ?? null}
+        open={Boolean(scheduleItemId)}
+        onClose={() => setScheduleItemId(null)}
+        onSave={(itemId, schedule) => {
+          updateFoodAvailabilitySchedule(itemId, schedule);
+          toast.success('Availability schedule saved!');
+        }}
+        onRemove={(itemId) => {
+          updateFoodAvailabilitySchedule(itemId, undefined);
+          toast.info('Availability schedule removed.');
+        }}
+      />
     </DashboardLayout>
   );
 }

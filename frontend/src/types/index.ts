@@ -20,6 +20,7 @@ export interface User {
   role: UserRole;
   avatar?: string;
   isActive: boolean;
+  accountStatus?: 'active' | 'suspended' | 'inactive';
   createdAt: string;
   lastLoginAt?: string;
   preferences?: UserPreferences;

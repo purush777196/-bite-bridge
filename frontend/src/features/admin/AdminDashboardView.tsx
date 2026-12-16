@@ -24,12 +24,13 @@ import { DashboardLayout, type SidebarNavItem } from '@/components/layout/Dashbo
 import { KPICard } from '@/components/ui/States';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { DataTable, type Column } from '@/components/ui/DataTable';
+import { ConfirmDialog } from '@/components/ui/Modal';
 import { CategoryPieChart, RevenueAreaChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
-import type { Order, Transaction, User } from '@/types';
-import { formatCurrency, formatDateTime } from '@/utils';
+import type { Order, Transaction, User, UserRole } from '@/types';
+import { formatCurrency, formatDate, formatDateTime } from '@/utils';
 
 const PLATFORM_SERIES = [
   { label: 'Jul', revenue: 320000 },
@@ -60,9 +61,23 @@ export function AdminDashboardView() {
   } = usePlatformStore();
 
   const [activeTab, setActiveTab] = useState('overview');
+  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'inactive'>('all');
+  const [pendingStatusUser, setPendingStatusUser] = useState<User | null>(null);
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
   const [settingsForm, setSettingsForm] = useState(settings);
+
+  const getUserAccountStatus = (u: User): 'active' | 'suspended' | 'inactive' =>
+    u.accountStatus ?? (u.isActive ? 'active' : 'suspended');
+
+  const activeUsersCount = users.filter((u) => getUserAccountStatus(u) === 'active').length;
+  const suspendedUsersCount = users.filter((u) => getUserAccountStatus(u) === 'suspended').length;
+  const filteredUsers = users.filter((u) => {
+    if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+    if (statusFilter !== 'all' && getUserAccountStatus(u) !== statusFilter) return false;
+    return true;
+  });
 
   const customers = users.filter((u) => u.role === 'customer');
   const staffUsers = users.filter((u) => !['customer', 'delivery-partner'].includes(u.role));
@@ -72,6 +87,7 @@ export function AdminDashboardView() {
 
   const navItems: SidebarNavItem[] = [
     { id: 'overview', label: 'Platform Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'users', label: 'User Management', icon: <Users className="h-4 w-4" />, badge: users.length },
     { id: 'customers', label: 'Customers', icon: <Users className="h-4 w-4" /> },
     { id: 'restaurants', label: 'Restaurants & Approvals', icon: <Store className="h-4 w-4" />, badge: pendingRestaurants.length },
     { id: 'partners', label: 'Partner Verification', icon: <Bike className="h-4 w-4" />, badge: unverifiedPartners.length },
@@ -91,28 +107,64 @@ export function AdminDashboardView() {
       header: 'User',
       render: (u) => (
         <div>
-          <p className="font-semibold text-slate-900 dark:text-white">{u.name}</p>
+          <p className="font-semibold text-slate-900 dark:text-white">
+            {u.name}
+            {u.id === user?.id && (
+              <span className="ml-2 rounded-md bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-[#F97316]">
+                You
+              </span>
+            )}
+          </p>
           <p className="text-xs text-slate-500">{u.email}</p>
         </div>
       ),
     },
     { key: 'role', header: 'Role', render: (u) => <span className="text-xs font-semibold">{ROLE_LABELS[u.role]}</span> },
-    { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.isActive ? 'active' : 'paused'} label={u.isActive ? 'Active' : 'Suspended'} /> },
+    {
+      key: 'createdAt',
+      header: 'Registered',
+      render: (u) => <span className="text-xs text-slate-500">{formatDate(u.createdAt)}</span>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (u) => {
+        const status = getUserAccountStatus(u);
+        return (
+          <StatusBadge
+            status={status}
+            label={status === 'active' ? 'Active' : status === 'suspended' ? 'Suspended' : 'Inactive'}
+          />
+        );
+      },
+    },
     {
       key: 'action',
       header: 'Control',
-      render: (u) => (
-        <button
-          type="button"
-          onClick={() => {
-            toggleUserActive(u.id, user?.id ?? 'user-admin-1');
-            toast.info(`${u.isActive ? 'Suspended' : 'Activated'} ${u.name}`);
-          }}
-          className={`rounded-lg px-3 py-1 text-xs font-bold text-white ${u.isActive ? 'bg-rose-600' : 'bg-[#16A34A]'}`}
-        >
-          {u.isActive ? 'Suspend' : 'Activate'}
-        </button>
-      ),
+      render: (u) => {
+        const isSelf = u.id === user?.id;
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              if (isSelf && u.isActive) {
+                toast.error('You cannot suspend your own administrator account.');
+                return;
+              }
+              setPendingStatusUser(u);
+            }}
+            className={`rounded-lg px-3 py-1 text-xs font-bold text-white transition ${
+              isSelf && u.isActive
+                ? 'cursor-not-allowed bg-slate-400'
+                : u.isActive
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : 'bg-[#16A34A] hover:bg-[#15803D]'
+            }`}
+          >
+            {u.isActive ? 'Suspend' : 'Reactivate'}
+          </button>
+        );
+      },
     },
   ];
 
@@ -164,6 +216,52 @@ export function AdminDashboardView() {
               ]}
             />
           </div>
+        </div>
+      )}
+
+      {activeTab === 'users' && (
+        <div className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <KPICard title="Total Users" value={users.length} subtitle="All demo accounts" icon={<Users className="h-5 w-5" />} accent="navy" />
+            <KPICard title="Active Users" value={activeUsersCount} subtitle="Enabled in demo store" icon={<Check className="h-5 w-5" />} accent="green" />
+            <KPICard title="Suspended Users" value={suspendedUsersCount} subtitle="Demo suspended status" icon={<X className="h-5 w-5" />} accent="orange" />
+          </div>
+
+          <DataTable
+            data={filteredUsers}
+            columns={userCols}
+            rowKey={(u) => u.id}
+            searchPlaceholder="Search by name or email..."
+            searchFilter={(u, q) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)}
+            toolbarExtra={
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value as typeof roleFilter)}
+                  aria-label="Filter by role"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="all">All Roles</option>
+                  {Object.entries(ROLE_LABELS).map(([role, label]) => (
+                    <option key={role} value={role}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+                  aria-label="Filter by account status"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+            }
+          />
         </div>
       )}
 
@@ -435,6 +533,24 @@ export function AdminDashboardView() {
           </button>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingStatusUser)}
+        onClose={() => setPendingStatusUser(null)}
+        title={pendingStatusUser?.isActive ? 'Suspend Demo Account?' : 'Reactivate Demo Account?'}
+        description={
+          pendingStatusUser
+            ? `${pendingStatusUser.isActive ? 'Suspend' : 'Reactivate'} ${pendingStatusUser.name} (${pendingStatusUser.email}) in the demo store? Note: Demo status changes do not enforce backend authentication.`
+            : ''
+        }
+        confirmLabel={pendingStatusUser?.isActive ? 'Confirm Suspend' : 'Confirm Reactivate'}
+        variant={pendingStatusUser?.isActive ? 'danger' : 'primary'}
+        onConfirm={() => {
+          if (!pendingStatusUser) return;
+          const res = toggleUserActive(pendingStatusUser.id, user?.id ?? 'user-admin-1');
+          if (res.ok) toast.success(res.message);
+          else toast.error(res.message);
+        }}
+      />
     </DashboardLayout>
   );
 }

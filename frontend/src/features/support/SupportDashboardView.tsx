@@ -48,6 +48,8 @@ export function SupportDashboardView() {
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
   const [selectedTicketId, setSelectedTicketId] = useState<string>(supportTickets[0]?.id ?? '');
   const [chatInput, setChatInput] = useState('');
+  const [showResolutionBox, setShowResolutionBox] = useState(false);
+  const [resolutionNotesInput, setResolutionNotesInput] = useState('');
   const [showEscalateBox, setShowEscalateBox] = useState(false);
   const [escalationReason, setEscalationReason] = useState('');
   const [faqSearch, setFaqSearch] = useState('');
@@ -165,6 +167,12 @@ export function SupportDashboardView() {
                       <p className="text-xs text-slate-500">
                         {activeTicket.customerName} ({activeTicket.customerEmail}) • {formatDateTime(activeTicket.createdAt)}
                       </p>
+                      {activeTicket.resolution && (
+                        <p className="mt-1 text-xs font-medium text-[#16A34A]">
+                          Resolution: {activeTicket.resolution}
+                          {activeTicket.resolvedAt ? ` • ${formatDateTime(activeTicket.resolvedAt)}` : ''}
+                        </p>
+                      )}
                       {activeTicket.isEscalated && activeTicket.escalationReason && (
                         <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
                           Escalation Reason: {activeTicket.escalationReason}
@@ -194,8 +202,13 @@ export function SupportDashboardView() {
                       <select
                         value={activeTicket.status}
                         onChange={(e) => {
-                          updateTicketStatus(activeTicket.id, e.target.value as TicketStatus, 'Resolved by Support Desk');
-                          toast.success(`Ticket status updated to ${e.target.value}`);
+                          const nextStatus = e.target.value as TicketStatus;
+                          if (nextStatus === 'resolved' && !activeTicket.resolution) {
+                            setShowResolutionBox(true);
+                            return;
+                          }
+                          updateTicketStatus(activeTicket.id, nextStatus);
+                          toast.success(`Ticket status updated to ${nextStatus}`);
                         }}
                         aria-label="Ticket status"
                         className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-800"
@@ -209,6 +222,34 @@ export function SupportDashboardView() {
                   </div>
 
                   {/* Simulated Chat Thread */}
+                  {showResolutionBox && !activeTicket.resolution && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+                      <input
+                        type="text"
+                        value={resolutionNotesInput}
+                        onChange={(e) => setResolutionNotesInput(e.target.value)}
+                        placeholder="Enter resolution notes..."
+                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#16A34A] dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = resolutionNotesInput.trim();
+                          if (!trimmed) {
+                            toast.error('Resolution notes are required.');
+                            return;
+                          }
+                          updateTicketStatus(activeTicket.id, 'resolved', trimmed);
+                          toast.success('Ticket resolved with notes.');
+                          setResolutionNotesInput('');
+                          setShowResolutionBox(false);
+                        }}
+                        className="rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#15803D]"
+                      >
+                        Save & Resolve
+                      </button>
+                    </div>
+                  )}
                   {showEscalateBox && !activeTicket.isEscalated && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/60 p-3 dark:border-rose-500/30 dark:bg-rose-500/10">
                       <input

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -37,6 +37,25 @@ import { formatCurrency, formatDate, formatDateTime } from '@/utils';
 
 export type OperationsMode = 'orders' | 'complaints' | 'audit' | 'settings';
 export type OrderPriority = 'critical' | 'high' | 'normal' | 'low';
+
+interface SavedOrderFilter {
+  name: string;
+  search: string;
+  status: 'all' | OrderStatus;
+  priority: 'all' | OrderPriority;
+  payment: 'all' | PaymentStatus;
+  dateRange: 'all' | '7d' | '30d' | '90d';
+}
+
+interface SavedComplaintFilter {
+  name: string;
+  search: string;
+  status: 'all' | TicketStatus;
+  priority: 'all' | TicketPriority;
+}
+
+const ORDER_FILTERS_KEY = 'bitebridge_admin_saved_order_filters';
+const COMPLAINT_FILTERS_KEY = 'bitebridge_admin_saved_complaint_filters';
 
 function getOrderPriority(order: Order): OrderPriority {
   if (order.paymentStatus === 'failed') return 'critical';
@@ -111,6 +130,83 @@ export function AdminOperationsSection({
   // Settings state
   const [settingsForm, setSettingsForm] = useState<PlatformSettings>(settings);
   const [confirmSettingsOpen, setConfirmSettingsOpen] = useState(false);
+
+  // Saved filters state (persisted in localStorage safely)
+  const [savedOrderFilters, setSavedOrderFilters] = useState<SavedOrderFilter[]>([]);
+  const [savedComplaintFilters, setSavedComplaintFilters] = useState<SavedComplaintFilter[]>([]);
+  const [savingFilterType, setSavingFilterType] = useState<'orders' | 'complaints' | null>(null);
+  const [newFilterName, setNewFilterName] = useState('');
+
+  useEffect(() => {
+    try {
+      const rawOrders = localStorage.getItem(ORDER_FILTERS_KEY);
+      if (rawOrders) setSavedOrderFilters(JSON.parse(rawOrders));
+      const rawComplaints = localStorage.getItem(COMPLAINT_FILTERS_KEY);
+      if (rawComplaints) setSavedComplaintFilters(JSON.parse(rawComplaints));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const persistOrderFilters = (next: SavedOrderFilter[]) => {
+    setSavedOrderFilters(next);
+    try {
+      localStorage.setItem(ORDER_FILTERS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const persistComplaintFilters = (next: SavedComplaintFilter[]) => {
+    setSavedComplaintFilters(next);
+    try {
+      localStorage.setItem(COMPLAINT_FILTERS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleSaveFilter = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFilterName.trim();
+    if (!trimmed || !savingFilterType) return;
+
+    if (savingFilterType === 'orders') {
+      if (savedOrderFilters.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
+        toast.error('A saved order filter with this name already exists.');
+        return;
+      }
+      persistOrderFilters([
+        ...savedOrderFilters,
+        {
+          name: trimmed,
+          search: orderSearch,
+          status: orderStatusFilter,
+          priority: orderPriorityFilter,
+          payment: paymentStatusFilter,
+          dateRange: orderDateFilter,
+        },
+      ]);
+      toast.success(`Saved order filter "${trimmed}".`);
+    } else {
+      if (savedComplaintFilters.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
+        toast.error('A saved complaint filter with this name already exists.');
+        return;
+      }
+      persistComplaintFilters([
+        ...savedComplaintFilters,
+        {
+          name: trimmed,
+          search: ticketSearch,
+          status: ticketStatusFilter,
+          priority: ticketPriorityFilter,
+        },
+      ]);
+      toast.success(`Saved complaint filter "${trimmed}".`);
+    }
+    setNewFilterName('');
+    setSavingFilterType(null);
+  };
 
   const opsStats = useMemo(() => {
     const pending = orders.filter((o) => o.status === 'pending').length;
@@ -324,8 +420,66 @@ export function AdminOperationsSection({
                 <option value="30d">Last 30 Days</option>
                 <option value="90d">Last 90 Days</option>
               </select>
+              <button
+                type="button"
+                onClick={() => setSavingFilterType('orders')}
+                className="rounded-xl bg-[#F97316] px-3 py-2 font-semibold text-white hover:bg-orange-600"
+              >
+                Save Filter
+              </button>
+              {(orderSearch || orderStatusFilter !== 'all' || orderPriorityFilter !== 'all' || paymentStatusFilter !== 'all' || orderDateFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderSearch('');
+                    setOrderStatusFilter('all');
+                    setOrderPriorityFilter('all');
+                    setPaymentStatusFilter('all');
+                    setOrderDateFilter('all');
+                    setOrderPage(1);
+                  }}
+                  className="rounded-xl border border-slate-200 px-3 py-2 font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           </div>
+
+          {savedOrderFilters.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-500">Saved Filters:</span>
+              {savedOrderFilters.map((f) => (
+                <span
+                  key={f.name}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrderSearch(f.search);
+                      setOrderStatusFilter(f.status);
+                      setOrderPriorityFilter(f.priority);
+                      setPaymentStatusFilter(f.payment);
+                      setOrderDateFilter(f.dateRange);
+                      setOrderPage(1);
+                    }}
+                    className="hover:text-[#F97316]"
+                  >
+                    {f.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => persistOrderFilters(savedOrderFilters.filter((x) => x.name !== f.name))}
+                    aria-label={`Delete saved filter ${f.name}`}
+                    className="text-slate-400 hover:text-red-500"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="overflow-hidden rounded-2xl border border-orange-100 bg-white dark:border-slate-800 dark:bg-slate-900">
             <div className="overflow-x-auto">
@@ -459,6 +613,13 @@ export function AdminOperationsSection({
                 <option value="resolved">Resolved</option>
                 <option value="closed">Closed</option>
               </select>
+              <button
+                type="button"
+                onClick={() => setSavingFilterType('complaints')}
+                className="rounded-xl bg-[#F97316] px-3 py-2 font-semibold text-white hover:bg-orange-600"
+              >
+                Save Filter
+              </button>
               {(ticketSearch || ticketStatusFilter !== 'all' || ticketPriorityFilter !== 'all') && (
                 <button
                   type="button"
@@ -474,6 +635,38 @@ export function AdminOperationsSection({
               )}
             </div>
           </div>
+
+          {savedComplaintFilters.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-500">Saved Filters:</span>
+              {savedComplaintFilters.map((f) => (
+                <span
+                  key={f.name}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTicketSearch(f.search);
+                      setTicketStatusFilter(f.status);
+                      setTicketPriorityFilter(f.priority);
+                    }}
+                    className="hover:text-[#F97316]"
+                  >
+                    {f.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => persistComplaintFilters(savedComplaintFilters.filter((x) => x.name !== f.name))}
+                    aria-label={`Delete saved filter ${f.name}`}
+                    className="text-slate-400 hover:text-red-500"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="grid gap-4 md:grid-cols-2">
             {filteredTickets.length === 0 ? (
@@ -780,6 +973,41 @@ export function AdminOperationsSection({
             <p><span className="text-slate-500">Timestamp:</span> {formatDateTime(selectedAudit.timestamp)}</p>
             <p className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">{selectedAudit.details}</p>
           </div>
+        </div>
+      )}
+
+      {/* Save Filter Modal */}
+      {savingFilterType && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <form onSubmit={handleSaveFilter} className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-6 text-xs shadow-2xl dark:bg-slate-900">
+            <h3 className="font-heading text-base font-bold">
+              Save {savingFilterType === 'orders' ? 'Order' : 'Complaint'} Filter
+            </h3>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={newFilterName}
+              onChange={(e) => setNewFilterName(e.target.value)}
+              placeholder="Enter filter name..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSavingFilterType(null);
+                  setNewFilterName('');
+                }}
+                className="rounded-xl border border-slate-200 px-4 py-2 font-semibold dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="rounded-xl bg-[#F97316] px-4 py-2 font-semibold text-white hover:bg-orange-600">
+                Save
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

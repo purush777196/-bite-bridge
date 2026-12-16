@@ -22,6 +22,7 @@ import {
   Star,
   Tag,
   Trash2,
+  Trophy,
   Users,
   Utensils,
   X,
@@ -99,7 +100,10 @@ export function RestaurantDashboardView() {
   const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
   const [scheduleItemId, setScheduleItemId] = useState<string | null>(null);
   const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([]);
-  const [menuFilter, setMenuFilter] = useState<'all' | 'featured'>('all');
+  const [menuFilter, setMenuFilter] = useState<'all' | 'featured' | 'bestsellers'>('all');
+  const [menuSalesSort, setMenuSalesSort] = useState<'default' | 'highest' | 'lowest'>('default');
+  const [salesWindow, setSalesWindow] = useState<'7d' | '30d' | 'all'>('30d');
+  const [referenceNow] = useState(() => Date.now());
   const [bulkPriceModalOpen, setBulkPriceModalOpen] = useState(false);
   const [addonsItemId, setAddonsItemId] = useState<string | null>(null);
   const [itemForm, setItemForm] = useState({
@@ -156,13 +160,71 @@ export function RestaurantDashboardView() {
 
   const restMenu = foodItems.filter((f) => f.restaurantId === restId);
   const featuredMenuCount = restMenu.filter((f) => f.isFeatured && f.isAvailable).length;
+
+  // Compute units sold strictly from completed (delivered) orders, excluding cancelled/refunded
+  const { unitsSoldMap, bestsellerRankMap, hasSalesData } = useMemo(() => {
+    const cutoffMs =
+      salesWindow === '7d'
+        ? referenceNow - 7 * 86400000
+        : salesWindow === '30d'
+        ? referenceNow - 30 * 86400000
+        : 0;
+
+    const counts: Record<string, number> = {};
+    orders.forEach((o) => {
+      if (o.restaurantId !== restId) return;
+      if (o.status !== 'delivered') return;
+      const orderTs = new Date(o.actualDeliveryTime ?? o.createdAt).getTime();
+      if (cutoffMs > 0 && (Number.isNaN(orderTs) || orderTs < cutoffMs)) return;
+      o.items.forEach((it) => {
+        counts[it.foodItemId] = (counts[it.foodItemId] ?? 0) + it.quantity;
+      });
+    });
+
+    const topFive = restMenu
+      .filter((item) => item.isAvailable && (counts[item.id] ?? 0) > 0)
+      .sort((a, b) => (counts[b.id] ?? 0) - (counts[a.id] ?? 0) || a.name.localeCompare(b.name))
+      .slice(0, 5);
+
+    const rankMap: Record<string, number> = {};
+    topFive.forEach((item, idx) => {
+      rankMap[item.id] = idx + 1;
+    });
+
+    const totalUnits = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    return { unitsSoldMap: counts, bestsellerRankMap: rankMap, hasSalesData: totalUnits > 0 };
+  }, [orders, restId, restMenu, salesWindow, referenceNow]);
+
+  const bestsellerCount = Object.keys(bestsellerRankMap).length;
+
   const visibleMenu = useMemo(() => {
-    const base = menuFilter === 'featured' ? restMenu.filter((f) => f.isFeatured && f.isAvailable) : restMenu;
+    let base = restMenu;
+    if (menuFilter === 'featured') {
+      base = restMenu.filter((f) => f.isFeatured && f.isAvailable);
+    } else if (menuFilter === 'bestsellers') {
+      base = restMenu.filter((f) => Boolean(bestsellerRankMap[f.id]));
+    }
+
+    if (menuSalesSort === 'highest') {
+      return [...base].sort(
+        (a, b) => (unitsSoldMap[b.id] ?? 0) - (unitsSoldMap[a.id] ?? 0)
+      );
+    }
+    if (menuSalesSort === 'lowest') {
+      return [...base].sort(
+        (a, b) => (unitsSoldMap[a.id] ?? 0) - (unitsSoldMap[b.id] ?? 0)
+      );
+    }
     if (menuFilter === 'featured') {
       return [...base].sort((a, b) => (a.featuredPriority ?? 99) - (b.featuredPriority ?? 99));
     }
+    if (menuFilter === 'bestsellers') {
+      return [...base].sort(
+        (a, b) => (bestsellerRankMap[a.id] ?? 99) - (bestsellerRankMap[b.id] ?? 99)
+      );
+    }
     return base;
-  }, [restMenu, menuFilter]);
+  }, [restMenu, menuFilter, menuSalesSort, bestsellerRankMap, unitsSoldMap]);
   const restCategories = categories.filter((c) => c.restaurantId === restId);
   const restInventory = inventory.filter((i) => i.restaurantId === restId);
   const lowStockItems = restInventory.filter((i) => i.status === 'low_stock');
@@ -507,7 +569,36 @@ export function RestaurantDashboardView() {
                 >
                   <Star className="h-3 w-3 fill-current" /> Featured ({featuredMenuCount})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setMenuFilter('bestsellers')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                    menuFilter === 'bestsellers' ? 'bg-[#16A34A] text-white' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Trophy className="h-3 w-3" /> Bestsellers ({bestsellerCount})
+                </button>
               </div>
+              <select
+                value={salesWindow}
+                onChange={(e) => setSalesWindow(e.target.value as typeof salesWindow)}
+                aria-label="Sales timeframe filter"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="all">All Time</option>
+              </select>
+              <select
+                value={menuSalesSort}
+                onChange={(e) => setMenuSalesSort(e.target.value as typeof menuSalesSort)}
+                aria-label="Sort by sales"
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="default">Default Order</option>
+                <option value="highest">Highest Sales</option>
+                <option value="lowest">Lowest Sales</option>
+              </select>
               {restMenu.length > 0 && (
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                   <input
@@ -560,14 +651,25 @@ export function RestaurantDashboardView() {
             </div>
           </div>
 
-          {visibleMenu.length === 0 ? (
+          {visibleMenu.length === 0 || (menuFilter === 'bestsellers' && !hasSalesData) ? (
             <EmptyState
-              title="No featured dishes yet"
-              description="Click the Star icon on any in-stock dish to mark it as Featured."
+              title={
+                menuFilter === 'bestsellers'
+                  ? 'No bestseller sales data available'
+                  : 'No featured dishes yet'
+              }
+              description={
+                menuFilter === 'bestsellers'
+                  ? 'Completed (delivered) orders in the selected timeframe are required to compute top-selling items.'
+                  : 'Click the Star icon on any in-stock dish to mark it as Featured.'
+              }
               action={
                 <button
                   type="button"
-                  onClick={() => setMenuFilter('all')}
+                  onClick={() => {
+                    setMenuFilter('all');
+                    setSalesWindow('all');
+                  }}
                   className="rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
                 >
                   View All Dishes
@@ -580,6 +682,8 @@ export function RestaurantDashboardView() {
               const schedule = item.availabilitySchedule;
               const isSelected = selectedMenuIds.includes(item.id);
               const isFeaturedActive = Boolean(item.isFeatured && item.isAvailable);
+              const bestsellerRank = bestsellerRankMap[item.id];
+              const unitsSold = unitsSoldMap[item.id] ?? 0;
               return (
                 <div
                   key={item.id}
@@ -606,13 +710,21 @@ export function RestaurantDashboardView() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-[#16A34A]' : 'bg-rose-600'}`} />
                           <h3 className="font-heading text-sm font-bold">{item.name}</h3>
+                          {bestsellerRank && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#16A34A] dark:bg-emerald-500/20 dark:text-emerald-300">
+                              <Trophy className="h-3 w-3" /> Bestseller #{bestsellerRank}
+                            </span>
+                          )}
                           {isFeaturedActive && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                               <Star className="h-3 w-3 fill-[#FACC15] text-[#FACC15]" /> Featured #{item.featuredPriority ?? 1}
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 text-xs text-slate-500">{formatCurrency(item.price)} • {item.preparationTime} mins prep</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {formatCurrency(item.price)} • {item.preparationTime} mins prep •{' '}
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">{unitsSold} sold</span>
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

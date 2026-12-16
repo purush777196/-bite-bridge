@@ -85,6 +85,11 @@ import {
   validateRestaurantCouponInput,
   type RestaurantCouponInput,
 } from '@/utils/restaurantCoupons';
+import {
+  evaluateMinimumOrderRequirement,
+  validateMinimumOrderConfig,
+  type MinimumOrderConfigInput,
+} from '@/utils/minimumOrder';
 
 export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
@@ -216,6 +221,10 @@ interface PlatformState {
   updateKitchenShift: (id: string, shift: Omit<KitchenShift, 'id'>) => ActionResult;
   deleteKitchenShift: (id: string) => void;
   updateRestaurantProfile: (restaurantId: string, patch: Partial<Restaurant>) => void;
+  updateRestaurantMinimumOrder: (
+    restaurantId: string,
+    config: MinimumOrderConfigInput
+  ) => ActionResult;
   replyToReview: (reviewId: string, userId: string, userName: string, comment: string) => void;
 
   // Delivery Partner & Delivery Manager Workflow
@@ -561,6 +570,17 @@ export const usePlatformStore = create<PlatformState>()(
           }, 0);
           return sum + (item.foodItem.price + addonTotal) * item.quantity;
         }, 0);
+
+        if (restaurant) {
+          const minCheck = evaluateMinimumOrderRequirement({
+            restaurant,
+            foodSubtotalBeforeExtras: subtotal,
+            orderType: 'delivery',
+          });
+          if (!minCheck.met && minCheck.message) {
+            return { ok: false, message: minCheck.message };
+          }
+        }
 
         const coupon = appliedCouponCode
           ? coupons.find((c) => c.code === appliedCouponCode && c.isActive)
@@ -1572,6 +1592,27 @@ export const usePlatformStore = create<PlatformState>()(
             r.id === restaurantId ? { ...r, ...patch, updatedAt: new Date().toISOString() } : r
           ),
         }));
+      },
+
+      updateRestaurantMinimumOrder: (restaurantId, config) => {
+        const err = validateMinimumOrderConfig(config);
+        if (err) return { ok: false, message: err };
+        const exists = get().restaurants.some((r) => r.id === restaurantId);
+        if (!exists) return { ok: false, message: 'Restaurant not found.' };
+        set((state) => ({
+          restaurants: state.restaurants.map((r) =>
+            r.id === restaurantId
+              ? {
+                  ...r,
+                  minimumOrderEnabled: config.minimumOrderEnabled,
+                  minimumOrder: Math.round(config.minimumOrder),
+                  pickupMinimumOrder: Math.round(config.pickupMinimumOrder),
+                  updatedAt: new Date().toISOString(),
+                }
+              : r
+          ),
+        }));
+        return { ok: true, message: 'Minimum order value settings saved!' };
       },
 
       replyToReview: (reviewId, userId, userName, comment) => {

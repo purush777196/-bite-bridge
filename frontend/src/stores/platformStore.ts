@@ -11,6 +11,7 @@ import type {
   Delivery,
   DeliveryIssue,
   DeliveryPartner,
+  RiderAvailabilityEvent,
   DeliveryStatus,
   DeliveryZone,
   FAQItem,
@@ -80,6 +81,15 @@ import {
 import { STORAGE_KEYS } from '@/constants';
 import { generateId, generateOrderNumber, generateTicketNumber } from '@/utils';
 import { validateHappyHourDiscount } from '@/utils/happyHourDiscounts';
+import {
+  validateRestaurantCouponInput,
+  type RestaurantCouponInput,
+} from '@/utils/restaurantCoupons';
+import {
+  evaluateMinimumOrderRequirement,
+  validateMinimumOrderConfig,
+  type MinimumOrderConfigInput,
+} from '@/utils/minimumOrder';
 
 export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
@@ -112,6 +122,7 @@ interface PlatformState {
   kitchenOrders: KitchenOrder[];
   deliveries: Delivery[];
   deliveryPartners: DeliveryPartner[];
+  riderAvailabilityHistory: RiderAvailabilityEvent[];
   deliveryZones: DeliveryZone[];
   inventory: InventoryItem[];
   kitchenStaff: KitchenStaffMember[];
@@ -210,6 +221,10 @@ interface PlatformState {
   updateKitchenShift: (id: string, shift: Omit<KitchenShift, 'id'>) => ActionResult;
   deleteKitchenShift: (id: string) => void;
   updateRestaurantProfile: (restaurantId: string, patch: Partial<Restaurant>) => void;
+  updateRestaurantMinimumOrder: (
+    restaurantId: string,
+    config: MinimumOrderConfigInput
+  ) => ActionResult;
   replyToReview: (reviewId: string, userId: string, userName: string, comment: string) => void;
 
   // Delivery Partner & Delivery Manager Workflow
@@ -243,6 +258,9 @@ interface PlatformState {
   updateCampaignStatus: (id: string, status: Campaign['status']) => void;
   addCoupon: (coupon: Omit<Coupon, 'id' | 'usedCount' | 'createdAt'>) => void;
   toggleCouponActive: (id: string) => void;
+  createRestaurantCoupon: (restaurantId: string, input: RestaurantCouponInput) => ActionResult<Coupon>;
+  updateRestaurantCoupon: (id: string, restaurantId: string, input: RestaurantCouponInput) => ActionResult;
+  toggleRestaurantCouponActive: (id: string, restaurantId: string) => ActionResult;
   addBanner: (banner: Omit<PromotionalBanner, 'id'>) => void;
   toggleBannerActive: (id: string) => void;
   broadcastPromoNotification: (title: string, message: string) => void;
@@ -552,6 +570,17 @@ export const usePlatformStore = create<PlatformState>()(
           }, 0);
           return sum + (item.foodItem.price + addonTotal) * item.quantity;
         }, 0);
+
+        if (restaurant) {
+          const minCheck = evaluateMinimumOrderRequirement({
+            restaurant,
+            foodSubtotalBeforeExtras: subtotal,
+            orderType: 'delivery',
+          });
+          if (!minCheck.met && minCheck.message) {
+            return { ok: false, message: minCheck.message };
+          }
+        }
 
         const coupon = appliedCouponCode
           ? coupons.find((c) => c.code === appliedCouponCode && c.isActive)
@@ -1565,6 +1594,27 @@ export const usePlatformStore = create<PlatformState>()(
         }));
       },
 
+      updateRestaurantMinimumOrder: (restaurantId, config) => {
+        const err = validateMinimumOrderConfig(config);
+        if (err) return { ok: false, message: err };
+        const exists = get().restaurants.some((r) => r.id === restaurantId);
+        if (!exists) return { ok: false, message: 'Restaurant not found.' };
+        set((state) => ({
+          restaurants: state.restaurants.map((r) =>
+            r.id === restaurantId
+              ? {
+                  ...r,
+                  minimumOrderEnabled: config.minimumOrderEnabled,
+                  minimumOrder: Math.round(config.minimumOrder),
+                  pickupMinimumOrder: Math.round(config.pickupMinimumOrder),
+                  updatedAt: new Date().toISOString(),
+                }
+              : r
+          ),
+        }));
+        return { ok: true, message: 'Minimum order value settings saved!' };
+      },
+
       replyToReview: (reviewId, userId, userName, comment) => {
         const now = new Date().toISOString();
         set((state) => ({
@@ -1577,10 +1627,23 @@ export const usePlatformStore = create<PlatformState>()(
       },
 
       togglePartnerOnline: (partnerId) => {
+        const partner = get().deliveryPartners.find((p) => p.id === partnerId);
+        if (!partner) return;
+        const nextOnline = !partner.isOnline;
+        const now = new Date().toISOString();
         set((state) => ({
           deliveryPartners: state.deliveryPartners.map((p) =>
-            p.id === partnerId ? { ...p, isOnline: !p.isOnline } : p
+            p.id === partnerId ? { ...p, isOnline: nextOnline } : p
           ),
+          riderAvailabilityHistory: [
+            {
+              id: `avail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              partnerId,
+              isOnline: nextOnline,
+              changedAt: now,
+            },
+            ...state.riderAvailabilityHistory,
+          ],
         }));
       },
 
@@ -2090,6 +2153,82 @@ export const usePlatformStore = create<PlatformState>()(
         set((state) => ({
           coupons: state.coupons.map((c) => (c.id === id ? { ...c, isActive: !c.isActive } : c)),
         }));
+      },
+
+      createRestaurantCoupon: (restaurantId, input) => {
+        const err = validateRestaurantCouponInput(input, get().coupons, restaurantId);
+        if (err) return { ok: false, message: err };
+        const created: Coupon = {
+          id: generateId('coup-'),
+          code: input.code.trim().toUpperCase(),
+          name: input.name.trim(),
+          description: input.description.trim(),
+          type: input.type,
+          value: Math.round(input.value),
+          minimumOrder: Math.round(input.minimumOrder),
+          maximumDiscount:
+            input.maximumDiscount !== undefined ? Math.round(input.maximumDiscount) : undefined,
+          usageLimit: Math.round(input.usageLimit),
+          usedCount: 0,
+          userLimit: Math.round(input.userLimit),
+          validFrom: input.validFrom,
+          validUntil: input.validUntil,
+          applicableRestaurants: [restaurantId],
+          isActive: input.isActive,
+          createdAt: new Date().toISOString(),
+        };
+        set((state) => ({ coupons: [created, ...state.coupons] }));
+        return { ok: true, message: `Created coupon ${created.code}!`, data: created };
+      },
+
+      updateRestaurantCoupon: (id, restaurantId, input) => {
+        const existing = get().coupons.find(
+          (c) => c.id === id && c.applicableRestaurants?.includes(restaurantId)
+        );
+        if (!existing) return { ok: false, message: 'Restaurant coupon not found.' };
+        const err = validateRestaurantCouponInput(input, get().coupons, restaurantId, id);
+        if (err) return { ok: false, message: err };
+        const normalizedCode = input.code.trim().toUpperCase();
+        set((state) => ({
+          coupons: state.coupons.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  code: normalizedCode,
+                  name: input.name.trim(),
+                  description: input.description.trim(),
+                  type: input.type,
+                  value: Math.round(input.value),
+                  minimumOrder: Math.round(input.minimumOrder),
+                  maximumDiscount:
+                    input.maximumDiscount !== undefined
+                      ? Math.round(input.maximumDiscount)
+                      : undefined,
+                  usageLimit: Math.round(input.usageLimit),
+                  userLimit: Math.round(input.userLimit),
+                  validFrom: input.validFrom,
+                  validUntil: input.validUntil,
+                  isActive: input.isActive,
+                }
+              : c
+          ),
+        }));
+        return { ok: true, message: `Updated coupon ${normalizedCode}!` };
+      },
+
+      toggleRestaurantCouponActive: (id, restaurantId) => {
+        const existing = get().coupons.find(
+          (c) => c.id === id && c.applicableRestaurants?.includes(restaurantId)
+        );
+        if (!existing) return { ok: false, message: 'Restaurant coupon not found.' };
+        const nextActive = !existing.isActive;
+        set((state) => ({
+          coupons: state.coupons.map((c) => (c.id === id ? { ...c, isActive: nextActive } : c)),
+        }));
+        return {
+          ok: true,
+          message: `Coupon ${existing.code} ${nextActive ? 'enabled' : 'disabled'}.`,
+        };
       },
 
       addBanner: (banner) => {

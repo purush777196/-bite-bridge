@@ -66,6 +66,8 @@ export interface Restaurant {
   deliveryTime: number; // minutes
   deliveryFee: number;
   minimumOrder: number;
+  minimumOrderEnabled?: boolean;
+  pickupMinimumOrder?: number;
   isOpen: boolean;
   openingHours: OpeningHours[];
   holidays?: RestaurantHoliday[];
@@ -380,6 +382,13 @@ export interface DeliveryIssue {
   reportedAt: string;
   resolved: boolean;
   resolvedAt?: string;
+}
+
+export interface RiderAvailabilityEvent {
+  id: string;
+  partnerId: string;
+  isOnline: boolean;
+  changedAt: string;
 }
 
 export interface DeliveryPartner {

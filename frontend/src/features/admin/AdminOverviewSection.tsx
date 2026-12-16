@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   Activity,
   ArrowUpRight,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   CategoryPieChart,
+  MultiLineChart,
   OrdersBarChart,
   RevenueAreaChart,
 } from '@/components/charts/Charts';
@@ -31,7 +33,7 @@ import type {
 } from '@/types';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils';
 
-export type DateRangeOption = '7d' | '30d' | '90d' | 'all';
+export type DateRangeOption = 'today' | '7d' | '30d' | 'this_month' | 'custom';
 
 interface AdminOverviewSectionProps {
   adminName?: string;
@@ -45,24 +47,102 @@ interface AdminOverviewSectionProps {
 }
 
 const DATE_RANGE_LABELS: Record<DateRangeOption, string> = {
+  today: 'Today',
   '7d': 'Last 7 Days',
   '30d': 'Last 30 Days',
-  '90d': 'Last 90 Days',
-  all: 'All Time',
+  this_month: 'This Month',
+  custom: 'Custom Range',
 };
 
-const DATE_RANGE_DAYS: Record<Exclude<DateRangeOption, 'all'>, number> = {
-  '7d': 7,
-  '30d': 30,
-  '90d': 90,
-};
-
-function isWithinDateRange(isoDate: string, range: DateRangeOption, referenceNow: number): boolean {
-  if (range === 'all') return true;
+function isWithinDateRange(
+  isoDate: string,
+  range: DateRangeOption,
+  referenceNow: number,
+  customStart: string,
+  customEnd: string
+): boolean {
   const parsed = new Date(isoDate).getTime();
   if (Number.isNaN(parsed)) return true;
-  const cutoff = referenceNow - DATE_RANGE_DAYS[range] * 24 * 60 * 60 * 1000;
-  return parsed >= cutoff;
+
+  if (range === 'today') {
+    const ref = new Date(referenceNow);
+    const d = new Date(parsed);
+    return (
+      d.getFullYear() === ref.getFullYear() &&
+      d.getMonth() === ref.getMonth() &&
+      d.getDate() === ref.getDate()
+    );
+  }
+  if (range === '7d') {
+    return parsed >= referenceNow - 7 * 24 * 60 * 60 * 1000;
+  }
+  if (range === '30d') {
+    return parsed >= referenceNow - 30 * 24 * 60 * 60 * 1000;
+  }
+  if (range === 'this_month') {
+    const ref = new Date(referenceNow);
+    const d = new Date(parsed);
+    return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth();
+  }
+  if (range === 'custom') {
+    if (customStart) {
+      const startMs = new Date(`${customStart}T00:00:00`).getTime();
+      if (!Number.isNaN(startMs) && parsed < startMs) return false;
+    }
+    if (customEnd) {
+      const endMs = new Date(`${customEnd}T23:59:59.999`).getTime();
+      if (!Number.isNaN(endMs) && parsed > endMs) return false;
+    }
+    return true;
+  }
+  return true;
+}
+
+function getPreviousPeriodBounds(
+  range: DateRangeOption,
+  referenceNow: number,
+  customStart: string,
+  customEnd: string
+): { start: number; end: number } | null {
+  const DAY = 24 * 60 * 60 * 1000;
+  if (range === 'today') {
+    const ref = new Date(referenceNow);
+    const startOfToday = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate()).getTime();
+    return { start: startOfToday - DAY, end: startOfToday - 1 };
+  }
+  if (range === '7d') {
+    return { start: referenceNow - 14 * DAY, end: referenceNow - 7 * DAY - 1 };
+  }
+  if (range === '30d') {
+    return { start: referenceNow - 60 * DAY, end: referenceNow - 30 * DAY - 1 };
+  }
+  if (range === 'this_month') {
+    const ref = new Date(referenceNow);
+    const startOfThisMonth = new Date(ref.getFullYear(), ref.getMonth(), 1).getTime();
+    const startOfPrevMonth = new Date(ref.getFullYear(), ref.getMonth() - 1, 1).getTime();
+    return { start: startOfPrevMonth, end: startOfThisMonth - 1 };
+  }
+  if (range === 'custom' && customStart && customEnd && customStart <= customEnd) {
+    const startMs = new Date(`${customStart}T00:00:00`).getTime();
+    const endMs = new Date(`${customEnd}T23:59:59.999`).getTime();
+    const span = endMs - startMs + 1;
+    return { start: startMs - span, end: startMs - 1 };
+  }
+  return null;
+}
+
+function getComparisonSubtitle(
+  current: number,
+  previous: number | null,
+  formatPrev: (v: number) => string = (v) => String(v)
+): string {
+  if (previous === null) return 'Comparison unavailable';
+  if (previous === 0) {
+    return current === 0 ? '0% vs 0 prev' : `New (0 prev)`;
+  }
+  const pct = Math.round(((current - previous) / previous) * 100);
+  const arrow = pct > 0 ? '↑' : pct < 0 ? '↓' : '→';
+  return `${arrow} ${Math.abs(pct)}% vs ${formatPrev(previous)} prev`;
 }
 
 export function AdminOverviewSection({
@@ -76,7 +156,17 @@ export function AdminOverviewSection({
   onNavigateTab,
 }: AdminOverviewSectionProps) {
   const [dateRange, setDateRange] = useState<DateRangeOption>('30d');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const [statusChartFilter, setStatusChartFilter] = useState<'all' | 'active' | 'completed'>('all');
+  const [topRestSort, setTopRestSort] = useState<'orders' | 'revenue' | 'rating'>('orders');
+  const [topPartnerSort, setTopPartnerSort] = useState<'completed' | 'rating' | 'active'>('completed');
+  const [alertTab, setAlertTab] = useState<'all' | 'awaiting' | 'unassigned'>('all');
+  const [miniRevRange, setMiniRevRange] = useState<'7d' | '30d' | 'this_month'>('30d');
+  const [custGrowthRange, setCustGrowthRange] = useState<'7d' | '30d' | 'this_month'>('30d');
+  const [comparedRestaurantIds, setComparedRestaurantIds] = useState<string[]>(() =>
+    restaurants.slice(0, 2).map((r) => r.id)
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -90,19 +180,33 @@ export function AdminOverviewSection({
     return timestamps.length > 0 ? Math.max(...timestamps) : Date.now();
   }, [orders, users, transactions]);
 
+  const isInvalidCustomRange =
+    dateRange === 'custom' && Boolean(customStart && customEnd && customStart > customEnd);
+
   const filteredOrders = useMemo(
-    () => orders.filter((o) => isWithinDateRange(o.createdAt, dateRange, referenceNow)),
-    [orders, dateRange, referenceNow]
+    () =>
+      isInvalidCustomRange
+        ? []
+        : orders.filter((o) => isWithinDateRange(o.createdAt, dateRange, referenceNow, customStart, customEnd)),
+    [orders, dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
   );
 
   const filteredTransactions = useMemo(
-    () => transactions.filter((t) => isWithinDateRange(t.createdAt, dateRange, referenceNow)),
-    [transactions, dateRange, referenceNow]
+    () =>
+      isInvalidCustomRange
+        ? []
+        : transactions.filter((t) =>
+            isWithinDateRange(t.createdAt, dateRange, referenceNow, customStart, customEnd)
+          ),
+    [transactions, dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
   );
 
   const filteredUsers = useMemo(
-    () => users.filter((u) => isWithinDateRange(u.createdAt, dateRange, referenceNow)),
-    [users, dateRange, referenceNow]
+    () =>
+      isInvalidCustomRange
+        ? []
+        : users.filter((u) => isWithinDateRange(u.createdAt, dateRange, referenceNow, customStart, customEnd)),
+    [users, dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
   );
 
   const customers = useMemo(
@@ -127,6 +231,34 @@ export function AdminOverviewSection({
         .reduce((sum, t) => sum + t.amount, 0),
     [filteredTransactions]
   );
+
+  const prevBounds = useMemo(
+    () => (isInvalidCustomRange ? null : getPreviousPeriodBounds(dateRange, referenceNow, customStart, customEnd)),
+    [dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
+  );
+
+  const prevMetrics = useMemo(() => {
+    if (!prevBounds) {
+      return { orders: null, customers: null, deliveries: null, revenue: null };
+    }
+    const inPrev = (iso: string) => {
+      const t = new Date(iso).getTime();
+      return !Number.isNaN(t) && t >= prevBounds.start && t <= prevBounds.end;
+    };
+    const prevOrders = orders.filter((o) => inPrev(o.createdAt));
+    const prevUsers = users.filter((u) => u.role === 'customer' && inPrev(u.createdAt));
+    const prevDeliveries = prevOrders.filter((o) => o.status === 'delivered').length;
+    const prevRevenue = transactions
+      .filter((t) => t.status === 'completed' && inPrev(t.createdAt))
+      .reduce((s, t) => s + t.amount, 0);
+
+    return {
+      orders: prevOrders.length,
+      customers: prevUsers.length,
+      deliveries: prevDeliveries,
+      revenue: prevRevenue,
+    };
+  }, [prevBounds, orders, users, transactions]);
 
   const ordersTrendData = useMemo(() => {
     const buckets = new Map<string, { label: string; orders: number; revenue: number }>();
@@ -176,6 +308,187 @@ export function AdminOverviewSection({
       .sort((a, b) => b.orders - a.orders)
       .slice(0, 6);
   }, [restaurants, filteredOrders]);
+
+  const topRestaurants = useMemo(() => {
+    const agg = new Map<string, { orders: number; revenue: number }>();
+    for (const o of filteredOrders) {
+      const cur = agg.get(o.restaurantId) ?? { orders: 0, revenue: 0 };
+      cur.orders += 1;
+      cur.revenue += o.total;
+      agg.set(o.restaurantId, cur);
+    }
+    return restaurants
+      .map((r) => {
+        const stats = agg.get(r.id) ?? { orders: 0, revenue: 0 };
+        return {
+          restaurant: r,
+          orders: stats.orders,
+          revenue: stats.revenue,
+          rating: r.rating,
+        };
+      })
+      .sort((a, b) => {
+        if (topRestSort === 'revenue') return b.revenue - a.revenue;
+        if (topRestSort === 'rating') return b.rating - a.rating;
+        return b.orders - a.orders;
+      })
+      .slice(0, 5);
+  }, [restaurants, filteredOrders, topRestSort]);
+
+  const topPartners = useMemo(() => {
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const agg = new Map<string, { completed: number; active: number }>();
+    for (const o of filteredOrders) {
+      if (!o.deliveryPartnerId) continue;
+      const cur = agg.get(o.deliveryPartnerId) ?? { completed: 0, active: 0 };
+      if (o.status === 'delivered') cur.completed += 1;
+      else if (o.status !== 'cancelled') cur.active += 1;
+      agg.set(o.deliveryPartnerId, cur);
+    }
+    return deliveryPartners
+      .map((p) => {
+        const stats = agg.get(p.id) ?? { completed: 0, active: 0 };
+        const pUser = userMap.get(p.userId);
+        return {
+          partner: p,
+          name: pUser?.name ?? p.id,
+          completed: stats.completed,
+          active: stats.active,
+          rating: p.rating,
+        };
+      })
+      .sort((a, b) => {
+        if (topPartnerSort === 'rating') return b.rating - a.rating;
+        if (topPartnerSort === 'active') return b.active - a.active;
+        return b.completed - a.completed;
+      })
+      .slice(0, 5);
+  }, [deliveryPartners, users, filteredOrders, topPartnerSort]);
+
+  const pendingApprovals = useMemo(() => {
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const restItems = restaurants
+      .filter((r) => !r.isVerified)
+      .map((r) => ({
+        id: `rest-${r.id}`,
+        name: r.name,
+        type: 'Restaurant' as const,
+        createdAt: r.createdAt,
+        targetTab: 'restaurants',
+      }));
+    const partnerItems = deliveryPartners
+      .filter((p) => !p.isVerified)
+      .map((p) => ({
+        id: `partner-${p.id}`,
+        name: userMap.get(p.userId)?.name ?? p.id,
+        type: 'Delivery Partner' as const,
+        createdAt: p.createdAt,
+        targetTab: 'partners',
+      }));
+    const combined = [...restItems, ...partnerItems].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    return {
+      pendingRestaurants: restItems.length,
+      pendingPartners: partnerItems.length,
+      total: combined.length,
+      recent: combined.slice(0, 4),
+    };
+  }, [restaurants, deliveryPartners, users]);
+
+  const orderAlerts = useMemo(() => {
+    const awaiting = orders.filter((o) => o.status === 'pending');
+    const unassigned = orders.filter(
+      (o) => !o.deliveryPartnerId && !['delivered', 'cancelled'].includes(o.status)
+    );
+    const seen = new Set<string>();
+    const allAlerts = [...awaiting, ...unassigned].filter((o) => {
+      if (seen.has(o.id)) return false;
+      seen.add(o.id);
+      return true;
+    });
+    const list =
+      alertTab === 'awaiting' ? awaiting : alertTab === 'unassigned' ? unassigned : allAlerts;
+    return {
+      awaitingCount: awaiting.length,
+      unassignedCount: unassigned.length,
+      totalCount: allAlerts.length,
+      items: list
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 4),
+    };
+  }, [orders, alertTab]);
+
+  const miniRevenueTrend = useMemo(() => {
+    const completedTxns = transactions.filter(
+      (t) =>
+        t.status === 'completed' &&
+        isWithinDateRange(t.createdAt, miniRevRange, referenceNow, '', '')
+    );
+    const total = completedTxns.reduce((s, t) => s + t.amount, 0);
+    const buckets = new Map<string, { label: string; revenue: number }>();
+    const sorted = [...completedTxns].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    for (const t of sorted) {
+      const label = formatDate(t.createdAt);
+      const cur = buckets.get(label) ?? { label, revenue: 0 };
+      cur.revenue += t.amount;
+      buckets.set(label, cur);
+    }
+    return {
+      total,
+      series: Array.from(buckets.values()),
+    };
+  }, [transactions, miniRevRange, referenceNow]);
+
+  const customerGrowth = useMemo(() => {
+    const allCustomers = users.filter((u) => u.role === 'customer');
+    const inRange = allCustomers.filter((u) =>
+      isWithinDateRange(u.createdAt, custGrowthRange, referenceNow, '', '')
+    );
+    const prevBounds = getPreviousPeriodBounds(custGrowthRange, referenceNow, '', '');
+    const prevCount = prevBounds
+      ? allCustomers.filter((u) => {
+          const t = new Date(u.createdAt).getTime();
+          return !Number.isNaN(t) && t >= prevBounds.start && t <= prevBounds.end;
+        }).length
+      : null;
+
+    const buckets = new Map<string, { label: string; customers: number }>();
+    const sorted = [...inRange].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    for (const u of sorted) {
+      const label = formatDate(u.createdAt);
+      const cur = buckets.get(label) ?? { label, customers: 0 };
+      cur.customers += 1;
+      buckets.set(label, cur);
+    }
+    return {
+      total: inRange.length,
+      comparison: getComparisonSubtitle(inRange.length, prevCount),
+      series: Array.from(buckets.values()),
+    };
+  }, [users, custGrowthRange, referenceNow]);
+
+  const comparedRestaurants = useMemo(() => {
+    return comparedRestaurantIds
+      .map((id) => restaurants.find((r) => r.id === id))
+      .filter((r): r is Restaurant => Boolean(r))
+      .map((r) => {
+        const rOrders = filteredOrders.filter((o) => o.restaurantId === r.id);
+        const completed = rOrders.filter((o) => o.status === 'delivered').length;
+        const grossOrderValue = rOrders.reduce((s, o) => s + o.total, 0);
+        return {
+          restaurant: r,
+          totalOrders: rOrders.length,
+          completedOrders: completed,
+          grossOrderValue,
+          rating: r.rating,
+        };
+      });
+  }, [comparedRestaurantIds, restaurants, filteredOrders]);
 
   const recentOrders = useMemo(
     () =>
@@ -240,39 +553,85 @@ export function AdminOverviewSection({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Date range filter"
-            className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800"
-          >
-            {(['7d', '30d', '90d', 'all'] as DateRangeOption[]).map((range) => (
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Date range filter"
+              className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800"
+            >
+              {(['today', '7d', '30d', 'this_month', 'custom'] as DateRangeOption[]).map((range) => (
+                <button
+                  key={range}
+                  type="button"
+                  onClick={() => setDateRange(range)}
+                  aria-pressed={dateRange === range}
+                  className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    dateRange === range
+                      ? 'bg-[#F97316] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {range === 'custom' && <Calendar className="h-3.5 w-3.5" />}
+                  {DATE_RANGE_LABELS[range]}
+                </button>
+              ))}
+            </div>
+
+            {(dateRange !== '30d' || customStart || customEnd) && (
               <button
-                key={range}
                 type="button"
-                onClick={() => setDateRange(range)}
-                aria-pressed={dateRange === range}
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                  dateRange === range
-                    ? 'bg-[#F97316] text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
+                onClick={() => {
+                  setDateRange('30d');
+                  setCustomStart('');
+                  setCustomEnd('');
+                }}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
               >
-                {range === 'all' && <Calendar className="h-3.5 w-3.5" />}
-                {DATE_RANGE_LABELS[range]}
+                Reset
               </button>
-            ))}
+            )}
+
+            <button
+              type="button"
+              onClick={handleRefresh}
+              aria-label="Refresh overview metrics"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRefresh}
-            aria-label="Refresh overview metrics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+          {dateRange === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1.5">
+                <span className="text-slate-500">From:</span>
+                <input
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  aria-label="Custom start date"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span className="text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  aria-label="Custom end date"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+              {isInvalidCustomRange && (
+                <span className="font-semibold text-red-600">
+                  Start date cannot be after end date.
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -291,7 +650,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Orders"
                 value={filteredOrders.length}
-                subtitle={DATE_RANGE_LABELS[dateRange]}
+                subtitle={getComparisonSubtitle(filteredOrders.length, prevMetrics.orders)}
                 icon={<ShoppingBag className="h-5 w-5" />}
                 accent="gold"
               />
@@ -306,7 +665,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Customers"
                 value={customers.length}
-                subtitle="Registered accounts"
+                subtitle={getComparisonSubtitle(customers.length, prevMetrics.customers)}
                 icon={<Users className="h-5 w-5" />}
                 accent="navy"
               />
@@ -351,7 +710,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Revenue"
                 value={formatCurrency(totalRevenue)}
-                subtitle="Completed txns"
+                subtitle={getComparisonSubtitle(totalRevenue, prevMetrics.revenue, formatCurrency)}
                 icon={<IndianRupee className="h-5 w-5" />}
                 accent="green"
               />
@@ -366,11 +725,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Successful Deliveries"
                 value={successfulDeliveries}
-                subtitle={
-                  filteredOrders.length > 0
-                    ? `${Math.round((successfulDeliveries / filteredOrders.length) * 100)}% completion`
-                    : 'No orders'
-                }
+                subtitle={getComparisonSubtitle(successfulDeliveries, prevMetrics.deliveries)}
                 icon={<CheckCircle2 className="h-5 w-5" />}
                 accent="navy"
               />
@@ -404,21 +759,73 @@ export function AdminOverviewSection({
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 font-heading text-base font-bold">Revenue Trend (INR)</h3>
-              {ordersTrendData.length > 0 ? (
-                <RevenueAreaChart data={ordersTrendData} dataKey="revenue" />
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-heading text-base font-bold">Revenue Trend (INR)</h3>
+                  <p className="text-xs text-slate-500">
+                    Completed txns: <span className="font-bold text-slate-800 dark:text-slate-200">{formatCurrency(miniRevenueTrend.total)}</span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={miniRevRange}
+                    onChange={(e) => setMiniRevRange(e.target.value as typeof miniRevRange)}
+                    aria-label="Revenue trend time range"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="7d">Last 7 Days</option>
+                    <option value="30d">Last 30 Days</option>
+                    <option value="this_month">This Month</option>
+                  </select>
+                  <Link
+                    href="/finance"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                  >
+                    View Finance <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              </div>
+              {miniRevenueTrend.series.length > 0 ? (
+                <RevenueAreaChart data={miniRevenueTrend.series} dataKey="revenue" />
               ) : (
                 <EmptyState
                   title="No revenue trend data"
-                  description="No revenue records match the selected date range."
+                  description="No completed transactions match the selected time range."
                 />
               )}
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 font-heading text-base font-bold">Order Status Distribution</h3>
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold">Order Status Distribution</h3>
+                <span className="text-xs font-semibold text-slate-500">
+                  Total: {filteredOrders.length} orders
+                </span>
+              </div>
               {orderStatusData.length > 0 ? (
-                <CategoryPieChart data={orderStatusData} />
+                <>
+                  <CategoryPieChart data={orderStatusData} />
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {orderStatusData.map((entry) => {
+                      const pct =
+                        filteredOrders.length > 0
+                          ? Math.round((entry.value / filteredOrders.length) * 100)
+                          : 0;
+                      return (
+                        <button
+                          key={entry.name}
+                          type="button"
+                          onClick={() => onNavigateTab('orders')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-[#F97316] hover:text-[#F97316] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <span>{entry.name}:</span>
+                          <span className="font-bold">{entry.value}</span>
+                          <span className="text-slate-400">({pct}%)</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               ) : (
                 <EmptyState
                   title="No order status data"
@@ -438,6 +845,388 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Restaurant Performance Comparison Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Restaurant Performance Comparison</h3>
+                <p className="text-xs text-slate-500">
+                  Compare up to 3 restaurants for {DATE_RANGE_LABELS[dateRange].toLowerCase()}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {comparedRestaurantIds.length < 3 && (
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      if (id && !comparedRestaurantIds.includes(id) && comparedRestaurantIds.length < 3) {
+                        setComparedRestaurantIds((prev) => [...prev, id]);
+                      }
+                    }}
+                    aria-label="Add restaurant to compare"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">+ Add restaurant...</option>
+                    {restaurants
+                      .filter((r) => !comparedRestaurantIds.includes(r.id))
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View Restaurants <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {comparedRestaurants.length > 0 && (
+              <div className="mb-3 flex flex-wrap gap-2">
+                {comparedRestaurants.map(({ restaurant: r }) => (
+                  <span
+                    key={r.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    {r.name}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setComparedRestaurantIds((prev) => prev.filter((id) => id !== r.id))
+                      }
+                      aria-label={`Remove ${r.name} from comparison`}
+                      className="text-slate-400 hover:text-red-500"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {comparedRestaurants.length === 0 ? (
+              <EmptyState
+                title="No restaurants selected"
+                description="Select up to 3 restaurants above to compare their performance."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-100 text-[11px] font-bold uppercase text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-4">Restaurant</th>
+                      <th className="py-2 px-3">Total Orders</th>
+                      <th className="py-2 px-3">Completed</th>
+                      <th className="py-2 px-3">Gross Order Value</th>
+                      <th className="py-2 pl-3">Avg Rating</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {comparedRestaurants.map((row) => (
+                      <tr key={row.restaurant.id}>
+                        <td className="py-2.5 pr-4 font-semibold text-slate-900 dark:text-white">
+                          {row.restaurant.name}
+                        </td>
+                        <td className="py-2.5 px-3">{row.totalOrders}</td>
+                        <td className="py-2.5 px-3">{row.completedOrders}</td>
+                        <td className="py-2.5 px-3 font-semibold">{formatCurrency(row.grossOrderValue)}</td>
+                        <td className="py-2.5 pl-3">★ {row.rating ? row.rating.toFixed(1) : 'N/A'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Customer Growth Chart */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Customer Growth</h3>
+                <p className="text-xs text-slate-500">
+                  {customerGrowth.total} new customers • {customerGrowth.comparison}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={custGrowthRange}
+                  onChange={(e) => setCustGrowthRange(e.target.value as typeof custGrowthRange)}
+                  aria-label="Customer growth date range"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="7d">Last 7 Days</option>
+                  <option value="30d">Last 30 Days</option>
+                  <option value="this_month">This Month</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('customers')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {customerGrowth.series.length > 0 ? (
+              <MultiLineChart
+                data={customerGrowth.series}
+                lines={[{ key: 'customers', name: 'New Customers', color: '#F97316' }]}
+              />
+            ) : (
+              <EmptyState
+                title="No customer growth data"
+                description="No customer registrations match the selected date range."
+              />
+            )}
+          </div>
+
+          {/* Top Restaurants & Top Delivery Partners Widgets */}
+          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Top Restaurants</h3>
+                <p className="text-xs text-slate-500">Ranked by {topRestSort} for selected period</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={topRestSort}
+                  onChange={(e) => setTopRestSort(e.target.value as typeof topRestSort)}
+                  aria-label="Sort top restaurants"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="orders">Most Orders</option>
+                  <option value="revenue">Highest Revenue</option>
+                  <option value="rating">Highest Rating</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {topRestaurants.length === 0 ? (
+              <EmptyState title="No restaurant data" description="No restaurants available to rank." />
+            ) : (
+              <div className="space-y-2.5">
+                {topRestaurants.map(({ restaurant: r, orders: ordCount, revenue, rating }, idx) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-xs dark:border-slate-800"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-[#F97316]">
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">{r.name}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {ordCount} orders • {formatCurrency(revenue)} • ★ {rating.toFixed(1)}
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      status={r.isVerified ? (r.isOpen ? 'active' : 'inactive') : 'pending'}
+                      label={r.isVerified ? (r.isOpen ? 'Open' : 'Closed') : 'Pending'}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Top Delivery Partners Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Top Delivery Partners</h3>
+                <p className="text-xs text-slate-500">Ranked by {topPartnerSort} for selected period</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={topPartnerSort}
+                  onChange={(e) => setTopPartnerSort(e.target.value as typeof topPartnerSort)}
+                  aria-label="Sort top delivery partners"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="completed">Most Completed</option>
+                  <option value="rating">Highest Rating</option>
+                  <option value="active">Most Active</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('partners')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {topPartners.length === 0 ? (
+              <EmptyState title="No delivery partner data" description="No delivery partners available to rank." />
+            ) : (
+              <div className="space-y-2.5">
+                {topPartners.map(({ partner: p, name, completed, active, rating }, idx) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-xs dark:border-slate-800"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-[#F97316]">
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">{name}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {completed} completed • {active} active • ★ {rating ? rating.toFixed(1) : 'N/A'}
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge
+                      status={p.isVerified ? (p.isOnline ? 'active' : 'inactive') : 'pending'}
+                      label={p.isVerified ? (p.isOnline ? 'Online' : 'Offline') : 'Pending KYC'}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          </div>
+
+          {/* Pending Approvals Summary Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Pending Approvals Summary</h3>
+                <p className="text-xs text-slate-500">
+                  {pendingApprovals.total} total pending ({pendingApprovals.pendingRestaurants} restaurants •{' '}
+                  {pendingApprovals.pendingPartners} riders)
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('restaurants')}
+                  className="inline-flex items-center gap-1 text-[#F97316] hover:underline"
+                >
+                  Review Restaurants <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('partners')}
+                  className="inline-flex items-center gap-1 text-[#F97316] hover:underline"
+                >
+                  Review Riders <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {pendingApprovals.recent.length === 0 ? (
+              <EmptyState
+                title="No pending applications"
+                description="All restaurant and delivery partner applications have been reviewed."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {pendingApprovals.recent.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigateTab(item.targetTab)}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-left text-xs transition hover:border-orange-200 hover:bg-orange-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900 dark:text-white">{item.name}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {item.type} • Applied {formatDate(item.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status="pending" label="Pending" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Pending Orders Alert Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Pending Orders Alert</h3>
+                <p className="text-xs text-slate-500">
+                  {orderAlerts.awaitingCount} awaiting acceptance • {orderAlerts.unassignedCount} unassigned to rider
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                  {(
+                    [
+                      ['all', `All (${orderAlerts.totalCount})`],
+                      ['awaiting', `Awaiting (${orderAlerts.awaitingCount})`],
+                      ['unassigned', `Unassigned (${orderAlerts.unassignedCount})`],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setAlertTab(id)}
+                      className={`rounded-md px-2 py-1 font-semibold ${
+                        alertTab === id ? 'bg-[#F97316] text-white' : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('orders')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {orderAlerts.items.length === 0 ? (
+              <EmptyState
+                title="No orders requiring attention"
+                description="All active orders have been accepted and assigned."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {orderAlerts.items.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => onNavigateTab('orders')}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-left text-xs transition hover:border-orange-200 hover:bg-orange-50/30 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900 dark:text-white">
+                        {o.orderNumber} • {o.restaurantName}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {o.customerName} • {formatDateTime(o.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status={o.status} />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Recent Activity */}

@@ -31,6 +31,7 @@ import { AdminUsersSection } from '@/features/admin/AdminUsersSection';
 import { AdminApprovalsSection } from '@/features/admin/AdminApprovalsSection';
 import { AdminOperationsSection } from '@/features/admin/AdminOperationsSection';
 import { AdminQuickSearch } from '@/features/admin/AdminQuickSearch';
+import { AdminNotificationCenter } from '@/features/admin/AdminNotificationCenter';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import { ROLE_LABELS } from '@/constants';
@@ -196,12 +197,19 @@ export function AdminDashboardView() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
     >
-      <div className="mb-4 flex justify-end">
+      <div className="mb-4 flex items-center justify-end gap-2">
         <AdminQuickSearch
           orders={orders}
           users={users}
           restaurants={restaurants}
           deliveryPartners={deliveryPartners}
+          onNavigateTab={setActiveTab}
+        />
+        <AdminNotificationCenter
+          restaurants={restaurants}
+          deliveryPartners={deliveryPartners}
+          orders={orders}
+          supportTickets={supportTickets}
           onNavigateTab={setActiveTab}
         />
       </div>

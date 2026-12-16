@@ -22,7 +22,7 @@ import { OrdersBarChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { Delivery } from '@/types';
-import { exportToCSV, formatCurrency } from '@/utils';
+import { exportToCSV, formatCurrency, formatDateTime } from '@/utils';
 
 const ZONE_CHART = [
   { label: 'Indiranagar', orders: 24 },
@@ -36,6 +36,7 @@ export function DeliveryManagerDashboardView() {
   const {
     deliveries,
     deliveryPartners,
+    riderAvailabilityHistory,
     deliveryZones,
     users,
     settings,
@@ -51,7 +52,24 @@ export function DeliveryManagerDashboardView() {
   const [newZone, setNewZone] = useState({ name: '', city: 'Bangalore', pincodes: '560001', baseFee: 30, estimatedTime: 25 });
   const [autoAssign, setAutoAssign] = useState(settings.autoAssignDelivery);
 
-  const unassignedDeliveries = deliveries.filter((d) => !d.deliveryPartnerId && d.status !== 'delivered');
+  const unassignedDeliveries = deliveries
+    .filter((d) => !d.deliveryPartnerId && d.status !== 'delivered')
+    .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0));
+
+  const getWaitingBadge = (createdAt?: string) => {
+    const ms = createdAt ? Date.parse(createdAt) : NaN;
+    if (Number.isNaN(ms)) {
+      return { label: 'Unknown wait', cls: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400', isOver30: false };
+    }
+    const mins = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+    if (mins < 15) {
+      return { label: 'Under 15 minutes', cls: 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-500/15', isOver30: false };
+    }
+    if (mins <= 30) {
+      return { label: '15–30 minutes', cls: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400', isOver30: false };
+    }
+    return { label: 'Over 30 minutes', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300', isOver30: true };
+  };
   const activeDeliveries = deliveries.filter((d) => ['assigned', 'accepted', 'picked_up', 'out_for_delivery'].includes(d.status));
   const completedDeliveries = deliveries.filter((d) => d.status === 'delivered');
   const issueDeliveries = deliveries.filter((d) => (d.issueReported && !d.issueReported.resolved) || d.status === 'failed');
@@ -221,22 +239,34 @@ export function DeliveryManagerDashboardView() {
               />
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {unassignedDeliveries.map((d) => (
-                  <div
-                    key={d.id}
-                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/60"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
-                        {d.orderNumber}
-                      </span>
-                      <StatusBadge status={d.status} />
+                {unassignedDeliveries.map((d) => {
+                  const wait = getWaitingBadge(d.createdAt);
+                  return (
+                    <div
+                      key={d.id}
+                      className={`rounded-xl border p-3.5 ${
+                        wait.isOver30
+                          ? 'border-rose-200 bg-rose-50/40 dark:border-rose-500/30 dark:bg-rose-500/10'
+                          : 'border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {d.orderNumber}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${wait.cls}`}>
+                            {wait.label}
+                          </span>
+                          <StatusBadge status={d.status} />
+                        </div>
+                      </div>
+                      <p className="mt-1.5 truncate text-xs text-slate-600 dark:text-slate-300">
+                        {d.restaurantAddress.label} → {d.customerAddress.label}
+                      </p>
                     </div>
-                    <p className="mt-1.5 truncate text-xs text-slate-600 dark:text-slate-300">
-                      {d.restaurantAddress.label} → {d.customerAddress.label}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -287,23 +317,140 @@ export function DeliveryManagerDashboardView() {
       )}
 
       {activeTab === 'partners' && (
-        <div className="grid gap-4 md:grid-cols-3">
-          {deliveryPartners.map((p) => (
-            <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-heading text-base font-bold">{getPartnerName(p.id)}</h3>
-                  <p className="text-xs text-slate-500">{p.vehicleType.toUpperCase()} • {p.vehicleNumber}</p>
+        deliveryPartners.length === 0 ? (
+          <EmptyState
+            title="No delivery partners"
+            description="Registered riders will appear here once onboarded."
+          />
+        ) : (
+          <div className="grid gap-4 md:grid-cols-3">
+            {deliveryPartners.map((p) => {
+              const activeCount = activeDeliveries.filter((d) => d.deliveryPartnerId === p.id).length;
+              const workload =
+                activeCount >= 3
+                  ? { label: 'High', cls: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400' }
+                  : activeCount === 2
+                    ? { label: 'Medium', cls: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' }
+                    : { label: 'Low', cls: 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-500/15' };
+              return (
+                <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-heading text-base font-bold">{getPartnerName(p.id)}</h3>
+                      <p className="text-xs text-slate-500">{p.vehicleType.toUpperCase()} • {p.vehicleNumber}</p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusBadge status={p.isOnline ? 'online' : 'offline'} />
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${workload.cls}`}>
+                        {workload.label} Workload
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                    <p>Active Deliveries: <span className="font-bold text-slate-900 dark:text-white">{activeCount}</span></p>
+                    <p>Zone: {p.currentZone}</p>
+                    <p>Rating: {p.rating} ★ • {p.completedDeliveries} completed</p>
+                    <p>Lifetime Earnings: {formatCurrency(p.earnings)}</p>
+                  </div>
                 </div>
-                <StatusBadge status={p.isOnline ? 'online' : 'offline'} />
-              </div>
-              <div className="mt-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                <p>Zone: {p.currentZone}</p>
-                <p>Rating: {p.rating} ★ • {p.completedDeliveries} completed</p>
-                <p>Lifetime Earnings: {formatCurrency(p.earnings)}</p>
-              </div>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {activeTab === 'partners' && (
+        <div className="mt-6 rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+            Recent Availability History
+          </h2>
+          {riderAvailabilityHistory.length === 0 ? (
+            <EmptyState
+              title="No availability changes yet"
+              description="Rider online/offline status transitions will appear here."
+            />
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {riderAvailabilityHistory.map((ev) => (
+                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-heading font-bold text-slate-900 dark:text-white">
+                      {getPartnerName(ev.partnerId)}
+                    </span>
+                    <StatusBadge status={ev.isOnline ? 'online' : 'offline'} />
+                  </div>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {formatDateTime(ev.changedAt)}
+                  </span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
+        </div>
+      )}
+
+      {activeTab === 'partners' && (
+        <div className="mt-6 rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+            Rider Performance Leaderboard
+          </h2>
+          {(() => {
+            const rankedRiders = deliveryPartners
+              .map((p) => {
+                const riderDeliveries = deliveries.filter((d) => d.deliveryPartnerId === p.id);
+                const assigned = riderDeliveries.length;
+                const completed = riderDeliveries.filter((d) => d.status === 'delivered').length;
+                const completionRate = assigned > 0 ? Math.round((completed / assigned) * 100) : 0;
+                return {
+                  id: p.id,
+                  name: getPartnerName(p.id),
+                  assigned,
+                  completed,
+                  completionRate,
+                };
+              })
+              .filter((r) => r.assigned > 0)
+              .sort(
+                (a, b) =>
+                  b.completed - a.completed ||
+                  b.completionRate - a.completionRate ||
+                  a.name.localeCompare(b.name)
+              );
+
+            if (rankedRiders.length === 0) {
+              return (
+                <EmptyState
+                  title="No ranked riders yet"
+                  description="Riders with assigned deliveries will appear on the leaderboard."
+                />
+              );
+            }
+
+            return (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {rankedRiders.map((r, idx) => (
+                  <div key={`leader-${r.id}`} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-50 font-heading text-[11px] font-bold text-[#F97316] dark:bg-orange-500/15">
+                        #{idx + 1}
+                      </span>
+                      <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {r.name}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-slate-600 dark:text-slate-300">
+                        {r.completed} completed
+                      </span>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                        {r.completionRate}%
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -477,6 +624,190 @@ export function DeliveryManagerDashboardView() {
           <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="mb-4 font-heading text-base font-bold">Average Delivery Time by Zone (Minutes)</h2>
             <OrdersBarChart data={ZONE_CHART} color="#F97316" height={280} />
+          </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Delivery Zone Performance</h2>
+            {deliveryZones.length === 0 ? (
+              <EmptyState
+                title="No delivery zones"
+                description="Add delivery zones to track zone-level performance."
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {deliveryZones.map((zone) => {
+                  const zoneDeliveries = deliveries.filter(
+                    (d) =>
+                      zone.pincodes.includes(d.customerAddress.pincode) ||
+                      zone.pincodes.includes(d.restaurantAddress.pincode)
+                  );
+                  const total = zoneDeliveries.length;
+                  const completed = zoneDeliveries.filter((d) => d.status === 'delivered').length;
+                  const failed = zoneDeliveries.filter((d) => d.status === 'failed').length;
+                  const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+                  return (
+                    <div
+                      key={zone.id}
+                      className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {zone.name}
+                        </h3>
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                          {completionRate}%
+                        </span>
+                      </div>
+                      {total === 0 ? (
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                          No delivery data for this zone yet.
+                        </p>
+                      ) : (
+                        <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Total</p>
+                            <p className="font-heading font-bold text-slate-900 dark:text-white">{total}</p>
+                          </div>
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Done</p>
+                            <p className="font-heading font-bold text-[#16A34A]">{completed}</p>
+                          </div>
+                          <div className="rounded-lg bg-white p-2 dark:bg-slate-900">
+                            <p className="text-slate-500">Failed</p>
+                            <p className="font-heading font-bold text-rose-600">{failed}</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Delivery Zone Workload Distribution</h2>
+            {deliveryZones.length === 0 ? (
+              <EmptyState
+                title="No delivery zones"
+                description="Add delivery zones to view workload distribution."
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {deliveryZones
+                  .map((zone) => {
+                    const zoneDeliveries = deliveries.filter(
+                      (d) =>
+                        zone.pincodes.includes(d.customerAddress.pincode) ||
+                        zone.pincodes.includes(d.restaurantAddress.pincode)
+                    );
+                    const total = zoneDeliveries.length;
+                    const pending = zoneDeliveries.filter((d) => !d.deliveryPartnerId && d.status !== 'delivered').length;
+                    const active = zoneDeliveries.filter((d) =>
+                      ['assigned', 'accepted', 'picked_up', 'out_for_delivery'].includes(d.status)
+                    ).length;
+                    const completed = zoneDeliveries.filter((d) => d.status === 'delivered').length;
+                    const totalPendingAll = unassignedDeliveries.length;
+                    const pendingShare = totalPendingAll > 0 ? Math.round((pending / totalPendingAll) * 100) : 0;
+                    const isHighWorkload = pending >= 3 || pendingShare >= 40;
+                    return { zone, total, pending, active, completed, pendingShare, isHighWorkload };
+                  })
+                  .sort((a, b) => b.pending - a.pending || a.zone.name.localeCompare(b.zone.name))
+                  .map(({ zone, total, pending, active, completed, pendingShare, isHighWorkload }) => (
+                    <div
+                      key={`workload-${zone.id}`}
+                      className={`rounded-xl border p-4 ${
+                        isHighWorkload
+                          ? 'border-rose-200 bg-rose-50/40 dark:border-rose-500/30 dark:bg-rose-500/10'
+                          : 'border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {zone.name}
+                        </h3>
+                        {isHighWorkload ? (
+                          <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                            High Workload
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {pendingShare}% pending
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-3 grid grid-cols-4 gap-1.5 text-center text-[11px]">
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Total</p>
+                          <p className="font-heading font-bold text-slate-900 dark:text-white">{total}</p>
+                        </div>
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Pending</p>
+                          <p className="font-heading font-bold text-[#F97316]">{pending}</p>
+                        </div>
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Active</p>
+                          <p className="font-heading font-bold text-sky-600">{active}</p>
+                        </div>
+                        <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                          <p className="text-slate-500">Done</p>
+                          <p className="font-heading font-bold text-[#16A34A]">{completed}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-4 font-heading text-base font-bold">Rider Cancellation Analytics</h2>
+            {deliveryPartners.length === 0 ? (
+              <EmptyState
+                title="No riders available"
+                description="Cancellation analytics will appear once riders are registered."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <th className="pb-2.5 font-semibold">Rider</th>
+                      <th className="pb-2.5 font-semibold">Assigned</th>
+                      <th className="pb-2.5 font-semibold">Cancelled</th>
+                      <th className="pb-2.5 font-semibold">Cancellation Rate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {deliveryPartners.map((p) => {
+                      const riderDeliveries = deliveries.filter((d) => d.deliveryPartnerId === p.id);
+                      const assigned = riderDeliveries.length;
+                      const cancelled = riderDeliveries.filter((d) => d.status === 'cancelled').length;
+                      const rate = assigned > 0 ? Math.round((cancelled / assigned) * 100) : 0;
+                      const isHigh = rate >= 20;
+                      return (
+                        <tr key={`cancel-${p.id}`}>
+                          <td className="py-2.5 font-heading font-bold text-slate-900 dark:text-white">
+                            {getPartnerName(p.id)}
+                          </td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{assigned}</td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">{cancelled}</td>
+                          <td className="py-2.5">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                isHigh
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {rate}%
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

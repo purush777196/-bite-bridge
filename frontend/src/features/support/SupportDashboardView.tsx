@@ -4,6 +4,7 @@ import { useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
+  Download,
   Headphones,
   HelpCircle,
   Inbox,
@@ -20,7 +21,7 @@ import { OrdersBarChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { FAQItem, TicketStatus } from '@/types';
-import { formatDateTime } from '@/utils';
+import { exportToCSV, formatDateTime } from '@/utils';
 
 const SUPPORT_METRICS = [
   { label: 'Mon', orders: 24 },
@@ -96,6 +97,31 @@ export function SupportDashboardView() {
       navItems={navItems}
       activeTab={activeTab}
       onTabChange={setActiveTab}
+      headerActions={
+        <button
+          type="button"
+          disabled={supportTickets.length === 0}
+          onClick={() => {
+            exportToCSV(
+              'support-tickets-report.csv',
+              supportTickets.map((t) => ({
+                ticketId: t.ticketNumber,
+                subject: t.subject,
+                priority: t.priority,
+                status: t.status,
+                assignedAgent: t.assignedTo ?? 'Unassigned',
+                createdAt: t.createdAt,
+                resolvedAt: t.resolvedAt ?? '',
+                customerRating: t.customerRating ?? '',
+              }))
+            );
+            toast.success('Exported support tickets CSV!');
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#F97316] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" /> Export CSV
+        </button>
+      }
     >
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KPICard title="Open Tickets" value={openTickets.length} subtitle="Needs first response" icon={<Inbox className="h-5 w-5" />} accent="orange" />

@@ -52,6 +52,13 @@ const PRIORITY_BADGE_CLASSES: Record<OrderPriority, string> = {
   low: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
 };
 
+const TICKET_PRIORITY_BADGE_CLASSES: Record<TicketPriority, string> = {
+  urgent: 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300',
+  high: 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
+  medium: 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
+  low: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+};
+
 interface AdminOperationsSectionProps {
   mode: OperationsMode;
   adminId: string;
@@ -90,6 +97,7 @@ export function AdminOperationsSection({
   // Complaints state
   const [ticketSearch, setTicketSearch] = useState('');
   const [ticketStatusFilter, setTicketStatusFilter] = useState<'all' | TicketStatus>('all');
+  const [ticketPriorityFilter, setTicketPriorityFilter] = useState<'all' | TicketPriority>('all');
   const [ticketPriorityOverrides, setTicketPriorityOverrides] = useState<Record<string, TicketPriority>>({});
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [adminNote, setAdminNote] = useState('');
@@ -159,7 +167,9 @@ export function AdminOperationsSection({
   const filteredTickets = useMemo(() => {
     const q = ticketSearch.trim().toLowerCase();
     return supportTickets.filter((t) => {
+      const priority = ticketPriorityOverrides[t.id] ?? t.priority;
       if (ticketStatusFilter !== 'all' && t.status !== ticketStatusFilter) return false;
+      if (ticketPriorityFilter !== 'all' && priority !== ticketPriorityFilter) return false;
       if (q) {
         const match =
           t.ticketNumber.toLowerCase().includes(q) ||
@@ -169,7 +179,7 @@ export function AdminOperationsSection({
       }
       return true;
     });
-  }, [supportTickets, ticketSearch, ticketStatusFilter]);
+  }, [supportTickets, ticketSearch, ticketStatusFilter, ticketPriorityFilter, ticketPriorityOverrides]);
 
   const selectedTicket = useMemo(
     () => supportTickets.find((t) => t.id === selectedTicketId) ?? null,
@@ -423,19 +433,46 @@ export function AdminOperationsSection({
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-8 pr-3 text-xs outline-none focus:border-[#F97316] dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
-            <select
-              value={ticketStatusFilter}
-              onChange={(e) => setTicketStatusFilter(e.target.value as typeof ticketStatusFilter)}
-              aria-label="Filter complaints by status"
-              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
-            >
-              <option value="all">All Statuses</option>
-              <option value="open">Open</option>
-              <option value="in_progress">In Progress</option>
-              <option value="waiting_customer">Waiting Customer</option>
-              <option value="resolved">Resolved</option>
-              <option value="closed">Closed</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                value={ticketPriorityFilter}
+                onChange={(e) => setTicketPriorityFilter(e.target.value as typeof ticketPriorityFilter)}
+                aria-label="Filter complaints by priority"
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="all">All Priorities</option>
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <select
+                value={ticketStatusFilter}
+                onChange={(e) => setTicketStatusFilter(e.target.value as typeof ticketStatusFilter)}
+                aria-label="Filter complaints by status"
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="all">All Statuses</option>
+                <option value="open">Open</option>
+                <option value="in_progress">In Progress</option>
+                <option value="waiting_customer">Waiting Customer</option>
+                <option value="resolved">Resolved</option>
+                <option value="closed">Closed</option>
+              </select>
+              {(ticketSearch || ticketStatusFilter !== 'all' || ticketPriorityFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTicketSearch('');
+                    setTicketStatusFilter('all');
+                    setTicketPriorityFilter('all');
+                  }}
+                  className="rounded-xl border border-slate-200 px-3 py-2 font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
@@ -459,8 +496,8 @@ export function AdminOperationsSection({
                     </div>
                     <p className="mt-2 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">{t.description}</p>
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize dark:bg-slate-800">
-                        Priority: {priority}
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ${TICKET_PRIORITY_BADGE_CLASSES[priority]}`}>
+                        {priority}
                       </span>
                       <div className="flex gap-2">
                         <button

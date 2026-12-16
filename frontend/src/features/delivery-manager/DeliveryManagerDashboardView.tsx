@@ -329,6 +329,76 @@ export function DeliveryManagerDashboardView() {
         )
       )}
 
+      {activeTab === 'partners' && (
+        <div className="mt-6 rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+            Rider Performance Scorecard
+          </h2>
+          {deliveryPartners.length === 0 ? (
+            <EmptyState
+              title="No rider performance data"
+              description="Performance scorecards will appear once riders are registered."
+            />
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {deliveryPartners.map((p) => {
+                const riderDeliveries = deliveries.filter((d) => d.deliveryPartnerId === p.id);
+                const assigned = riderDeliveries.length;
+                const completed = riderDeliveries.filter((d) => d.status === 'delivered').length;
+                const failed = riderDeliveries.filter((d) => d.status === 'failed').length;
+                const completionRate = assigned > 0 ? Math.round((completed / assigned) * 100) : 0;
+                const durations = riderDeliveries
+                  .filter((d) => d.pickedUpAt && d.deliveredAt)
+                  .map((d) =>
+                    Math.max(
+                      0,
+                      Math.round((new Date(d.deliveredAt!).getTime() - new Date(d.pickedUpAt!).getTime()) / 60000)
+                    )
+                  );
+                const avgDuration =
+                  durations.length > 0
+                    ? `${Math.round(durations.reduce((a, b) => a + b, 0) / durations.length)} min`
+                    : 'N/A';
+
+                return (
+                  <div
+                    key={`score-${p.id}`}
+                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {getPartnerName(p.id)}
+                      </h3>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                        {completionRate}%
+                      </span>
+                    </div>
+                    <div className="mt-3 grid grid-cols-4 gap-1.5 text-center text-[11px]">
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Assigned</p>
+                        <p className="font-heading font-bold text-slate-900 dark:text-white">{assigned}</p>
+                      </div>
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Done</p>
+                        <p className="font-heading font-bold text-[#16A34A]">{completed}</p>
+                      </div>
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Failed</p>
+                        <p className="font-heading font-bold text-rose-600">{failed}</p>
+                      </div>
+                      <div className="rounded-lg bg-white p-1.5 dark:bg-slate-900">
+                        <p className="text-slate-500">Avg Time</p>
+                        <p className="font-heading font-bold text-slate-900 dark:text-white">{avgDuration}</p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === 'zones' && (
         <div className="space-y-5">
           <div className="grid gap-3 rounded-2xl border border-orange-100 bg-white p-4 sm:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">

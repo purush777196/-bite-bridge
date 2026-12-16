@@ -6,6 +6,7 @@ import type {
   AvailabilitySchedule,
   Campaign,
   CartItem,
+  ComboMeal,
   Coupon,
   Delivery,
   DeliveryIssue,
@@ -101,6 +102,7 @@ interface PlatformState {
   restaurants: Restaurant[];
   categories: FoodCategory[];
   foodItems: FoodItem[];
+  comboMeals: ComboMeal[];
   orders: Order[];
   kitchenOrders: KitchenOrder[];
   deliveries: Delivery[];
@@ -175,6 +177,10 @@ interface PlatformState {
   updateFoodAvailabilitySchedule: (id: string, schedule: AvailabilitySchedule | undefined) => void;
   bulkUpdateFoodPrices: (updates: { id: string; price: number }[]) => void;
   updateFoodCustomizations: (id: string, customizations: FoodCustomization[]) => void;
+  addComboMeal: (combo: Omit<ComboMeal, 'id' | 'createdAt' | 'updatedAt'>) => ActionResult<ComboMeal>;
+  updateComboMeal: (id: string, patch: Partial<Omit<ComboMeal, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>) => ActionResult;
+  deleteComboMeal: (id: string) => void;
+  toggleComboMealStatus: (id: string) => ActionResult;
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
@@ -232,6 +238,23 @@ const initialData = () => ({
   restaurants: MOCK_RESTAURANTS,
   categories: MOCK_CATEGORIES,
   foodItems: MOCK_FOOD_ITEMS,
+  comboMeals: [
+    {
+      id: 'combo-1',
+      restaurantId: 'rest-1',
+      name: 'Royal Mughlai Feast Combo',
+      description: 'Hyderabadi Chicken Dum Biryani paired with Old Delhi Butter Chicken for a celebratory feast.',
+      image: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&auto=format&fit=crop&q=80',
+      items: [
+        { foodItemId: 'food-1', quantity: 1 },
+        { foodItemId: 'food-2', quantity: 1 },
+      ],
+      sellingPrice: 599,
+      status: 'active',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ] as ComboMeal[],
   orders: MOCK_ORDERS,
   kitchenOrders: MOCK_KITCHEN_ORDERS,
   deliveries: MOCK_DELIVERIES,
@@ -925,8 +948,8 @@ export const usePlatformStore = create<PlatformState>()(
       },
 
       updateFoodItem: (id, patch) => {
-        set((state) => ({
-          foodItems: state.foodItems.map((f) =>
+        set((state) => {
+          const nextFoodItems = state.foodItems.map((f) =>
             f.id === id
               ? {
                   ...f,
@@ -935,27 +958,192 @@ export const usePlatformStore = create<PlatformState>()(
                   updatedAt: new Date().toISOString(),
                 }
               : f
+          );
+          const nowIso = new Date().toISOString();
+          const nextCombos =
+            patch.isAvailable === false
+              ? state.comboMeals.map((c) =>
+                  c.status === 'active' && c.items.some((ci) => ci.foodItemId === id)
+                    ? { ...c, status: 'inactive' as const, updatedAt: nowIso }
+                    : c
+                )
+              : state.comboMeals;
+          return { foodItems: nextFoodItems, comboMeals: nextCombos };
+        });
+      },
+
+      deleteFoodItem: (id) => {
+        const nowIso = new Date().toISOString();
+        set((state) => ({
+          foodItems: state.foodItems.filter((f) => f.id !== id),
+          comboMeals: state.comboMeals.map((c) =>
+            c.items.some((ci) => ci.foodItemId === id)
+              ? {
+                  ...c,
+                  items: c.items.filter((ci) => ci.foodItemId !== id),
+                  status: 'inactive' as const,
+                  updatedAt: nowIso,
+                }
+              : c
           ),
         }));
       },
 
-      deleteFoodItem: (id) => {
-        set((state) => ({ foodItems: state.foodItems.filter((f) => f.id !== id) }));
-      },
-
       toggleFoodAvailability: (id) => {
-        set((state) => ({
-          foodItems: state.foodItems.map((f) => {
+        const nowIso = new Date().toISOString();
+        set((state) => {
+          let becameUnavailable = false;
+          const nextFoodItems = state.foodItems.map((f) => {
             if (f.id !== id) return f;
             const nextAvailable = !f.isAvailable;
+            if (!nextAvailable) becameUnavailable = true;
             return {
               ...f,
               isAvailable: nextAvailable,
               isFeatured: nextAvailable ? f.isFeatured : false,
-              updatedAt: new Date().toISOString(),
+              updatedAt: nowIso,
             };
-          }),
+          });
+          const nextCombos = becameUnavailable
+            ? state.comboMeals.map((c) =>
+                c.status === 'active' && c.items.some((ci) => ci.foodItemId === id)
+                  ? { ...c, status: 'inactive' as const, updatedAt: nowIso }
+                  : c
+              )
+            : state.comboMeals;
+          return { foodItems: nextFoodItems, comboMeals: nextCombos };
+        });
+      },
+
+      addComboMeal: (combo) => {
+        const restaurantItems = get().foodItems.filter((f) => f.restaurantId === combo.restaurantId);
+        if (!combo.name.trim()) {
+          return { ok: false, message: 'Combo name is required.' };
+        }
+        if (combo.items.length < 2) {
+          return { ok: false, message: 'Select at least 2 menu items for a combo meal.' };
+        }
+        let originalPrice = 0;
+        for (const ci of combo.items) {
+          const item = restaurantItems.find((f) => f.id === ci.foodItemId);
+          if (!item) return { ok: false, message: 'One or more selected menu items were not found.' };
+          if (!Number.isFinite(ci.quantity) || ci.quantity < 1) {
+            return { ok: false, message: `Quantity for "${item.name}" must be at least 1.` };
+          }
+          if (combo.status === 'active' && !item.isAvailable) {
+            return {
+              ok: false,
+              message: `Unavailable item "${item.name}" cannot be included in an active combo.`,
+            };
+          }
+          originalPrice += item.price * Math.round(ci.quantity);
+        }
+        if (!Number.isFinite(combo.sellingPrice) || combo.sellingPrice <= 0) {
+          return { ok: false, message: 'Combo selling price must be greater than ₹0.' };
+        }
+        if (combo.sellingPrice > originalPrice) {
+          return {
+            ok: false,
+            message: `Selling price cannot exceed the combined price (₹${originalPrice}).`,
+          };
+        }
+        const now = new Date().toISOString();
+        const created: ComboMeal = {
+          ...combo,
+          name: combo.name.trim(),
+          description: combo.description.trim() || 'Curated value combo meal.',
+          items: combo.items.map((ci) => ({ ...ci, quantity: Math.round(ci.quantity) })),
+          sellingPrice: Math.round(combo.sellingPrice),
+          id: generateId('combo-'),
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({ comboMeals: [created, ...state.comboMeals] }));
+        return { ok: true, message: `Created combo "${created.name}"!`, data: created };
+      },
+
+      updateComboMeal: (id, patch) => {
+        const existing = get().comboMeals.find((c) => c.id === id);
+        if (!existing) return { ok: false, message: 'Combo meal not found.' };
+        const merged: ComboMeal = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+        const restaurantItems = get().foodItems.filter((f) => f.restaurantId === existing.restaurantId);
+        if (!merged.name.trim()) {
+          return { ok: false, message: 'Combo name is required.' };
+        }
+        if (merged.items.length < 2) {
+          return { ok: false, message: 'Select at least 2 menu items for a combo meal.' };
+        }
+        let originalPrice = 0;
+        for (const ci of merged.items) {
+          const item = restaurantItems.find((f) => f.id === ci.foodItemId);
+          if (!item) return { ok: false, message: 'One or more selected menu items were not found.' };
+          if (!Number.isFinite(ci.quantity) || ci.quantity < 1) {
+            return { ok: false, message: `Quantity for "${item.name}" must be at least 1.` };
+          }
+          if (merged.status === 'active' && !item.isAvailable) {
+            return {
+              ok: false,
+              message: `Unavailable item "${item.name}" cannot be included in an active combo.`,
+            };
+          }
+          originalPrice += item.price * Math.round(ci.quantity);
+        }
+        if (!Number.isFinite(merged.sellingPrice) || merged.sellingPrice <= 0) {
+          return { ok: false, message: 'Combo selling price must be greater than ₹0.' };
+        }
+        if (merged.sellingPrice > originalPrice) {
+          return {
+            ok: false,
+            message: `Selling price cannot exceed the combined price (₹${originalPrice}).`,
+          };
+        }
+        set((state) => ({
+          comboMeals: state.comboMeals.map((c) =>
+            c.id === id
+              ? {
+                  ...merged,
+                  name: merged.name.trim(),
+                  description: merged.description.trim() || 'Curated value combo meal.',
+                  items: merged.items.map((ci) => ({ ...ci, quantity: Math.round(ci.quantity) })),
+                  sellingPrice: Math.round(merged.sellingPrice),
+                }
+              : c
+          ),
         }));
+        return { ok: true, message: `Updated combo "${merged.name.trim()}"!` };
+      },
+
+      deleteComboMeal: (id) => {
+        set((state) => ({ comboMeals: state.comboMeals.filter((c) => c.id !== id) }));
+      },
+
+      toggleComboMealStatus: (id) => {
+        const combo = get().comboMeals.find((c) => c.id === id);
+        if (!combo) return { ok: false, message: 'Combo meal not found.' };
+        const nextStatus = combo.status === 'active' ? 'inactive' : 'active';
+        if (nextStatus === 'active') {
+          if (combo.items.length < 2) {
+            return { ok: false, message: 'Combo must include at least 2 menu items to activate.' };
+          }
+          for (const ci of combo.items) {
+            const item = get().foodItems.find((f) => f.id === ci.foodItemId);
+            if (!item || !item.isAvailable) {
+              return {
+                ok: false,
+                message: `Cannot activate combo while "${item?.name ?? 'an included item'}" is unavailable.`,
+              };
+            }
+          }
+        }
+        set((state) => ({
+          comboMeals: state.comboMeals.map((c) =>
+            c.id === id ? { ...c, status: nextStatus, updatedAt: new Date().toISOString() } : c
+          ),
+        }));
+        return {
+          ok: true,
+          message: `Combo "${combo.name}" marked ${nextStatus}.`,
+        };
       },
 
       toggleFoodFeatured: (id) => {

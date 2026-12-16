@@ -179,6 +179,24 @@ export interface CustomizationOption {
   isAvailable?: boolean;
 }
 
+export interface ComboMealItem {
+  foodItemId: string;
+  quantity: number;
+}
+
+export interface ComboMeal {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description: string;
+  image: string;
+  items: ComboMealItem[];
+  sellingPrice: number;
+  status: 'active' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CartItem {
   id: string;
   foodItem: FoodItem;

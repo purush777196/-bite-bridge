@@ -287,24 +287,46 @@ export function DeliveryManagerDashboardView() {
       )}
 
       {activeTab === 'partners' && (
-        <div className="grid gap-4 md:grid-cols-3">
-          {deliveryPartners.map((p) => (
-            <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-heading text-base font-bold">{getPartnerName(p.id)}</h3>
-                  <p className="text-xs text-slate-500">{p.vehicleType.toUpperCase()} • {p.vehicleNumber}</p>
+        deliveryPartners.length === 0 ? (
+          <EmptyState
+            title="No delivery partners"
+            description="Registered riders will appear here once onboarded."
+          />
+        ) : (
+          <div className="grid gap-4 md:grid-cols-3">
+            {deliveryPartners.map((p) => {
+              const activeCount = activeDeliveries.filter((d) => d.deliveryPartnerId === p.id).length;
+              const workload =
+                activeCount >= 3
+                  ? { label: 'High', cls: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400' }
+                  : activeCount === 2
+                    ? { label: 'Medium', cls: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' }
+                    : { label: 'Low', cls: 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-500/15' };
+              return (
+                <div key={p.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-heading text-base font-bold">{getPartnerName(p.id)}</h3>
+                      <p className="text-xs text-slate-500">{p.vehicleType.toUpperCase()} • {p.vehicleNumber}</p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusBadge status={p.isOnline ? 'online' : 'offline'} />
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${workload.cls}`}>
+                        {workload.label} Workload
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                    <p>Active Deliveries: <span className="font-bold text-slate-900 dark:text-white">{activeCount}</span></p>
+                    <p>Zone: {p.currentZone}</p>
+                    <p>Rating: {p.rating} ★ • {p.completedDeliveries} completed</p>
+                    <p>Lifetime Earnings: {formatCurrency(p.earnings)}</p>
+                  </div>
                 </div>
-                <StatusBadge status={p.isOnline ? 'online' : 'offline'} />
-              </div>
-              <div className="mt-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                <p>Zone: {p.currentZone}</p>
-                <p>Rating: {p.rating} ★ • {p.completedDeliveries} completed</p>
-                <p>Lifetime Earnings: {formatCurrency(p.earnings)}</p>
-              </div>
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )
       )}
 
       {activeTab === 'zones' && (

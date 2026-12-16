@@ -1,13 +1,52 @@
-import { MOCK_FOOD_ITEMS } from '@/mocks/catalog';
+import { MOCK_FOOD_ITEMS, MOCK_RESTAURANTS } from '@/mocks/catalog';
 import { MOCK_COUPONS, MOCK_PLATFORM_SETTINGS } from '@/mocks/engagement';
 import { MOCK_ORDERS } from '@/mocks/operations';
 import { MOCK_ADDRESSES } from '@/mocks/users';
-import type { Order, OrderItem, PaymentMethod, SelectedCustomization } from '@/types';
+import type { Order, OrderItem, PaymentMethod, Restaurant, SelectedCustomization } from '@/types';
 import { generateId } from '@/utils';
+import {
+  evaluateMinimumOrderRequirement,
+  validateMinimumOrderConfig,
+  type MinimumOrderConfigInput,
+  type OrderFulfillmentType,
+} from '@/utils/minimumOrder';
 
 const serverOrders = new Map<string, Order>(MOCK_ORDERS.map((o) => [o.id, { ...o }]));
+const serverRestaurants = new Map<string, Restaurant>(MOCK_RESTAURANTS.map((r) => [r.id, { ...r }]));
 const idempotencyCache = new Map<string, Order>();
 const foodMap = new Map(MOCK_FOOD_ITEMS.map((f) => [f.id, f]));
+
+export function getServerRestaurantMinimumOrder(
+  restaurantId: string
+): { ok: true; restaurant: Restaurant } | { ok: false; status: number; error: string } {
+  const restaurant = serverRestaurants.get(restaurantId);
+  if (!restaurant) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  return { ok: true, restaurant };
+}
+
+export function updateServerRestaurantMinimumOrder(
+  actorUserId: string,
+  restaurantId: string,
+  input: MinimumOrderConfigInput
+): { ok: true; restaurant: Restaurant } | { ok: false; status: number; error: string } {
+  const restaurant = serverRestaurants.get(restaurantId);
+  if (!restaurant) return { ok: false, status: 404, error: 'Restaurant not found.' };
+  if (restaurant.ownerId !== actorUserId) {
+    return { ok: false, status: 403, error: 'Forbidden: you do not own this restaurant.' };
+  }
+  const err = validateMinimumOrderConfig(input);
+  if (err) return { ok: false, status: 400, error: err };
+
+  const updated: Restaurant = {
+    ...restaurant,
+    minimumOrderEnabled: input.minimumOrderEnabled,
+    minimumOrder: Math.round(input.minimumOrder),
+    pickupMinimumOrder: Math.round(input.pickupMinimumOrder),
+    updatedAt: new Date().toISOString(),
+  };
+  serverRestaurants.set(restaurantId, updated);
+  return { ok: true, restaurant: updated };
+}
 
 export function resolveCheckoutActorId(req: Request): string | null {
   return req.headers.get('x-user-id')?.trim() || null;
@@ -25,6 +64,7 @@ export interface CheckoutInput {
   idempotencyKey: string;
   addressId: string;
   paymentMethod: PaymentMethod;
+  orderType?: OrderFulfillmentType;
   couponCode?: string;
   specialInstructions?: string;
   items: CheckoutLineInput[];
@@ -99,6 +139,18 @@ export function executeAtomicCheckout(
 
   if (!restaurantId) {
     return { ok: false, status: 400, error: 'Unable to resolve restaurant.' };
+  }
+
+  const restaurant = serverRestaurants.get(restaurantId);
+  if (restaurant) {
+    const minCheck = evaluateMinimumOrderRequirement({
+      restaurant,
+      foodSubtotalBeforeExtras: subtotal,
+      orderType: input.orderType ?? 'delivery',
+    });
+    if (!minCheck.met && minCheck.message) {
+      return { ok: false, status: 400, error: minCheck.message };
+    }
   }
 
   let discount = 0;

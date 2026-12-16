@@ -42,6 +42,7 @@ import { ComboMealsSection } from './ComboMealsSection';
 import { SpecialMenusSection } from './SpecialMenusSection';
 import { HappyHourDiscountsSection } from './HappyHourDiscountsSection';
 import { RestaurantCouponSection } from './RestaurantCouponSection';
+import { MinimumOrderSettingsCard } from './MinimumOrderSettingsCard';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type {
@@ -215,7 +216,6 @@ export function RestaurantDashboardView() {
     name: myRestaurant.name,
     description: myRestaurant.description,
     deliveryTime: myRestaurant.deliveryTime,
-    minimumOrder: myRestaurant.minimumOrder,
     isOpen: myRestaurant.isOpen,
   });
 
@@ -1475,21 +1475,21 @@ export function RestaurantDashboardView() {
       )}
 
       {activeTab === 'settings' && (
-        <div className="max-w-xl rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="font-heading text-lg font-bold">Restaurant Profile & Settings</h2>
-          <div className="mt-4 space-y-4">
-            <input
-              value={profileForm.name}
-              onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-            />
-            <textarea
-              rows={3}
-              value={profileForm.description}
-              onChange={(e) => setProfileForm({ ...profileForm, description: e.target.value })}
-              className="w-full rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700 dark:bg-slate-800"
-            />
-            <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="max-w-xl rounded-2xl border border-orange-100 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="font-heading text-lg font-bold">Restaurant Profile & Settings</h2>
+            <div className="mt-4 space-y-4">
+              <input
+                value={profileForm.name}
+                onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+              <textarea
+                rows={3}
+                value={profileForm.description}
+                onChange={(e) => setProfileForm({ ...profileForm, description: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-500">Avg Prep + Delivery (min)</label>
                 <input
@@ -1499,36 +1499,29 @@ export function RestaurantDashboardView() {
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-500">Minimum Order (₹)</label>
+              <label className="flex items-center gap-2 text-sm font-medium">
                 <input
-                  type="number"
-                  value={profileForm.minimumOrder}
-                  onChange={(e) => setProfileForm({ ...profileForm, minimumOrder: Number(e.target.value) })}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                  type="checkbox"
+                  checked={profileForm.isOpen}
+                  onChange={(e) => setProfileForm({ ...profileForm, isOpen: e.target.checked })}
+                  className="accent-[#16A34A]"
                 />
-              </div>
+                Accepting Orders Online
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  updateRestaurantProfile(restId, profileForm);
+                  toast.success('Restaurant settings saved!');
+                }}
+                className="rounded-xl bg-[#F97316] px-5 py-2.5 text-sm font-bold text-white"
+              >
+                Save Restaurant Profile
+              </button>
             </div>
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={profileForm.isOpen}
-                onChange={(e) => setProfileForm({ ...profileForm, isOpen: e.target.checked })}
-                className="accent-[#16A34A]"
-              />
-              Accepting Orders Online
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                updateRestaurantProfile(restId, profileForm);
-                toast.success('Restaurant settings saved!');
-              }}
-              className="rounded-xl bg-[#F97316] px-5 py-2.5 text-sm font-bold text-white"
-            >
-              Save Restaurant Profile
-            </button>
           </div>
+
+          <MinimumOrderSettingsCard restaurant={myRestaurant} />
         </div>
       )}
 

@@ -139,6 +139,7 @@ export interface CustomizationOption {
   name: string;
   price: number;
   isDefault?: boolean;
+  isAvailable?: boolean;
 }
 
 export interface CartItem {

@@ -52,7 +52,24 @@ export function DeliveryManagerDashboardView() {
   const [newZone, setNewZone] = useState({ name: '', city: 'Bangalore', pincodes: '560001', baseFee: 30, estimatedTime: 25 });
   const [autoAssign, setAutoAssign] = useState(settings.autoAssignDelivery);
 
-  const unassignedDeliveries = deliveries.filter((d) => !d.deliveryPartnerId && d.status !== 'delivered');
+  const unassignedDeliveries = deliveries
+    .filter((d) => !d.deliveryPartnerId && d.status !== 'delivered')
+    .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0));
+
+  const getWaitingBadge = (createdAt?: string) => {
+    const ms = createdAt ? Date.parse(createdAt) : NaN;
+    if (Number.isNaN(ms)) {
+      return { label: 'Unknown wait', cls: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400', isOver30: false };
+    }
+    const mins = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+    if (mins < 15) {
+      return { label: 'Under 15 minutes', cls: 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-500/15', isOver30: false };
+    }
+    if (mins <= 30) {
+      return { label: '15–30 minutes', cls: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400', isOver30: false };
+    }
+    return { label: 'Over 30 minutes', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300', isOver30: true };
+  };
   const activeDeliveries = deliveries.filter((d) => ['assigned', 'accepted', 'picked_up', 'out_for_delivery'].includes(d.status));
   const completedDeliveries = deliveries.filter((d) => d.status === 'delivered');
   const issueDeliveries = deliveries.filter((d) => (d.issueReported && !d.issueReported.resolved) || d.status === 'failed');
@@ -222,22 +239,34 @@ export function DeliveryManagerDashboardView() {
               />
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {unassignedDeliveries.map((d) => (
-                  <div
-                    key={d.id}
-                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/60"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
-                        {d.orderNumber}
-                      </span>
-                      <StatusBadge status={d.status} />
+                {unassignedDeliveries.map((d) => {
+                  const wait = getWaitingBadge(d.createdAt);
+                  return (
+                    <div
+                      key={d.id}
+                      className={`rounded-xl border p-3.5 ${
+                        wait.isOver30
+                          ? 'border-rose-200 bg-rose-50/40 dark:border-rose-500/30 dark:bg-rose-500/10'
+                          : 'border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {d.orderNumber}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${wait.cls}`}>
+                            {wait.label}
+                          </span>
+                          <StatusBadge status={d.status} />
+                        </div>
+                      </div>
+                      <p className="mt-1.5 truncate text-xs text-slate-600 dark:text-slate-300">
+                        {d.restaurantAddress.label} → {d.customerAddress.label}
+                      </p>
                     </div>
-                    <p className="mt-1.5 truncate text-xs text-slate-600 dark:text-slate-300">
-                      {d.restaurantAddress.label} → {d.customerAddress.label}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

@@ -96,6 +96,53 @@ function isWithinDateRange(
   return true;
 }
 
+function getPreviousPeriodBounds(
+  range: DateRangeOption,
+  referenceNow: number,
+  customStart: string,
+  customEnd: string
+): { start: number; end: number } | null {
+  const DAY = 24 * 60 * 60 * 1000;
+  if (range === 'today') {
+    const ref = new Date(referenceNow);
+    const startOfToday = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate()).getTime();
+    return { start: startOfToday - DAY, end: startOfToday - 1 };
+  }
+  if (range === '7d') {
+    return { start: referenceNow - 14 * DAY, end: referenceNow - 7 * DAY - 1 };
+  }
+  if (range === '30d') {
+    return { start: referenceNow - 60 * DAY, end: referenceNow - 30 * DAY - 1 };
+  }
+  if (range === 'this_month') {
+    const ref = new Date(referenceNow);
+    const startOfThisMonth = new Date(ref.getFullYear(), ref.getMonth(), 1).getTime();
+    const startOfPrevMonth = new Date(ref.getFullYear(), ref.getMonth() - 1, 1).getTime();
+    return { start: startOfPrevMonth, end: startOfThisMonth - 1 };
+  }
+  if (range === 'custom' && customStart && customEnd && customStart <= customEnd) {
+    const startMs = new Date(`${customStart}T00:00:00`).getTime();
+    const endMs = new Date(`${customEnd}T23:59:59.999`).getTime();
+    const span = endMs - startMs + 1;
+    return { start: startMs - span, end: startMs - 1 };
+  }
+  return null;
+}
+
+function getComparisonSubtitle(
+  current: number,
+  previous: number | null,
+  formatPrev: (v: number) => string = (v) => String(v)
+): string {
+  if (previous === null) return 'Comparison unavailable';
+  if (previous === 0) {
+    return current === 0 ? '0% vs 0 prev' : `New (0 prev)`;
+  }
+  const pct = Math.round(((current - previous) / previous) * 100);
+  const arrow = pct > 0 ? '↑' : pct < 0 ? '↓' : '→';
+  return `${arrow} ${Math.abs(pct)}% vs ${formatPrev(previous)} prev`;
+}
+
 export function AdminOverviewSection({
   adminName,
   users,
@@ -174,6 +221,34 @@ export function AdminOverviewSection({
         .reduce((sum, t) => sum + t.amount, 0),
     [filteredTransactions]
   );
+
+  const prevBounds = useMemo(
+    () => (isInvalidCustomRange ? null : getPreviousPeriodBounds(dateRange, referenceNow, customStart, customEnd)),
+    [dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]
+  );
+
+  const prevMetrics = useMemo(() => {
+    if (!prevBounds) {
+      return { orders: null, customers: null, deliveries: null, revenue: null };
+    }
+    const inPrev = (iso: string) => {
+      const t = new Date(iso).getTime();
+      return !Number.isNaN(t) && t >= prevBounds.start && t <= prevBounds.end;
+    };
+    const prevOrders = orders.filter((o) => inPrev(o.createdAt));
+    const prevUsers = users.filter((u) => u.role === 'customer' && inPrev(u.createdAt));
+    const prevDeliveries = prevOrders.filter((o) => o.status === 'delivered').length;
+    const prevRevenue = transactions
+      .filter((t) => t.status === 'completed' && inPrev(t.createdAt))
+      .reduce((s, t) => s + t.amount, 0);
+
+    return {
+      orders: prevOrders.length,
+      customers: prevUsers.length,
+      deliveries: prevDeliveries,
+      revenue: prevRevenue,
+    };
+  }, [prevBounds, orders, users, transactions]);
 
   const ordersTrendData = useMemo(() => {
     const buckets = new Map<string, { label: string; orders: number; revenue: number }>();
@@ -384,7 +459,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Orders"
                 value={filteredOrders.length}
-                subtitle={DATE_RANGE_LABELS[dateRange]}
+                subtitle={getComparisonSubtitle(filteredOrders.length, prevMetrics.orders)}
                 icon={<ShoppingBag className="h-5 w-5" />}
                 accent="gold"
               />
@@ -399,7 +474,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Customers"
                 value={customers.length}
-                subtitle="Registered accounts"
+                subtitle={getComparisonSubtitle(customers.length, prevMetrics.customers)}
                 icon={<Users className="h-5 w-5" />}
                 accent="navy"
               />
@@ -444,7 +519,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Total Revenue"
                 value={formatCurrency(totalRevenue)}
-                subtitle="Completed txns"
+                subtitle={getComparisonSubtitle(totalRevenue, prevMetrics.revenue, formatCurrency)}
                 icon={<IndianRupee className="h-5 w-5" />}
                 accent="green"
               />
@@ -459,11 +534,7 @@ export function AdminOverviewSection({
               <KPICard
                 title="Successful Deliveries"
                 value={successfulDeliveries}
-                subtitle={
-                  filteredOrders.length > 0
-                    ? `${Math.round((successfulDeliveries / filteredOrders.length) * 100)}% completion`
-                    : 'No orders'
-                }
+                subtitle={getComparisonSubtitle(successfulDeliveries, prevMetrics.deliveries)}
                 icon={<CheckCircle2 className="h-5 w-5" />}
                 accent="navy"
               />

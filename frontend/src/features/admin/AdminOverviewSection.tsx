@@ -168,6 +168,7 @@ export function AdminOverviewSection({
     restaurants.slice(0, 2).map((r) => r.id)
   );
   const [cuisineSort, setCuisineSort] = useState<'orders' | 'revenue'>('orders');
+  const [peakDayFilter, setPeakDayFilter] = useState<'all' | 'weekday' | 'weekend'>('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -509,6 +510,49 @@ export function AdminOverviewSection({
     );
     return sorted.slice(0, 5);
   }, [restaurants, filteredOrders, cuisineSort]);
+
+  const peakHoursData = useMemo(() => {
+    const dayFiltered = filteredOrders.filter((o) => {
+      if (peakDayFilter === 'all') return true;
+      const d = new Date(o.createdAt);
+      if (Number.isNaN(d.getTime())) return false;
+      const day = d.getDay();
+      const isWeekend = day === 0 || day === 6;
+      return peakDayFilter === 'weekend' ? isWeekend : !isWeekend;
+    });
+
+    const hourBuckets = new Map<number, number>();
+    for (const o of dayFiltered) {
+      const d = new Date(o.createdAt);
+      if (Number.isNaN(d.getTime())) continue;
+      const h = d.getHours();
+      hourBuckets.set(h, (hourBuckets.get(h) ?? 0) + 1);
+    }
+
+    const series = Array.from(hourBuckets.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([h, count]) => ({
+        label: `${String(h).padStart(2, '0')}:00`,
+        orders: count,
+      }));
+
+    let busiest: { label: string; orders: number; pct: number } | null = null;
+    for (const item of series) {
+      if (!busiest || item.orders > busiest.orders) {
+        busiest = {
+          label: item.label,
+          orders: item.orders,
+          pct: dayFiltered.length > 0 ? Math.round((item.orders / dayFiltered.length) * 100) : 0,
+        };
+      }
+    }
+
+    return {
+      total: dayFiltered.length,
+      busiest,
+      series,
+    };
+  }, [filteredOrders, peakDayFilter]);
 
   const recentOrders = useMemo(
     () =>
@@ -865,6 +909,39 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Peak Ordering Hours Analytics Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Peak Ordering Hours</h3>
+                <p className="text-xs text-slate-500">
+                  {peakHoursData.busiest
+                    ? `Busiest hour: ${peakHoursData.busiest.label} (${peakHoursData.busiest.orders} orders • ${peakHoursData.busiest.pct}%)`
+                    : `No ordering hour data for ${DATE_RANGE_LABELS[dateRange].toLowerCase()}`}
+                </p>
+              </div>
+              <select
+                value={peakDayFilter}
+                onChange={(e) => setPeakDayFilter(e.target.value as typeof peakDayFilter)}
+                aria-label="Filter peak hours by day type"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="all">All Days</option>
+                <option value="weekday">Weekdays</option>
+                <option value="weekend">Weekends</option>
+              </select>
+            </div>
+
+            {peakHoursData.series.length === 0 ? (
+              <EmptyState
+                title="No peak ordering data"
+                description="No orders match the selected date range and day filter."
+              />
+            ) : (
+              <OrdersBarChart data={peakHoursData.series} dataKey="orders" />
+            )}
           </div>
 
           {/* Cuisine Performance Analytics Widget */}

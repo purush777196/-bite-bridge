@@ -67,6 +67,8 @@ export function DeliveryPartnerDashboardView() {
     (d) => d.deliveryPartnerId === partner.id && ['accepted', 'picked_up', 'out_for_delivery'].includes(d.status)
   );
   const completedDeliveries = deliveries.filter((d) => d.deliveryPartnerId === partner.id && d.status === 'delivered');
+  const pendingDeliveriesCount = incomingRequests.length + activeDeliveries.length;
+  const totalDeliveriesCount = partner.totalDeliveries + incomingRequests.length;
   const myPayouts = payouts.filter((p) => p.deliveryPartnerId === partner.id);
 
   const navItems: SidebarNavItem[] = [
@@ -105,6 +107,33 @@ export function DeliveryPartnerDashboardView() {
         <KPICard title="Completed Drops" value={partner.completedDeliveries} subtitle={`Of ${partner.totalDeliveries} assigned`} icon={<Package className="h-5 w-5" />} accent="orange" />
         <KPICard title="Rider Rating" value={`${partner.rating} ★`} subtitle="Top 5% in zone" icon={<Star className="h-5 w-5" />} accent="gold" />
         <KPICard title="Availability" value={partner.isOnline ? 'ONLINE' : 'OFFLINE'} subtitle={partner.currentZone} icon={<Bike className="h-5 w-5" />} accent="navy" />
+      </div>
+
+      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+        <KPICard
+          title="Total Deliveries"
+          value={totalDeliveriesCount}
+          subtitle="Assigned & incoming"
+          icon={<Package className="h-4 w-4" />}
+          accent="navy"
+          className="p-4"
+        />
+        <KPICard
+          title="Pending Deliveries"
+          value={pendingDeliveriesCount}
+          subtitle={`${incomingRequests.length} incoming • ${activeDeliveries.length} active`}
+          icon={<Navigation className="h-4 w-4" />}
+          accent="orange"
+          className="p-4"
+        />
+        <KPICard
+          title="Completed Deliveries"
+          value={partner.completedDeliveries + completedDeliveries.length}
+          subtitle="Delivered orders"
+          icon={<CheckCircle2 className="h-4 w-4" />}
+          accent="green"
+          className="p-4"
+        />
       </div>
 
       {activeTab === 'active' && (

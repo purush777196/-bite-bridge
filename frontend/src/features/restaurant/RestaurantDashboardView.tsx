@@ -40,6 +40,7 @@ import { ManageAddonsModal } from './ManageAddonsModal';
 import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementSection';
 import { ComboMealsSection } from './ComboMealsSection';
 import { SpecialMenusSection } from './SpecialMenusSection';
+import { HappyHourDiscountsSection } from './HappyHourDiscountsSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type {
@@ -1458,6 +1459,12 @@ export function RestaurantDashboardView() {
               </div>
             ))}
           </div>
+
+          <HappyHourDiscountsSection
+            restaurantId={restId}
+            menuItems={restMenu}
+            categories={restCategories}
+          />
         </div>
       )}
 

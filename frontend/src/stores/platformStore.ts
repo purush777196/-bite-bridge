@@ -17,6 +17,7 @@ import type {
   FoodCategory,
   FoodCustomization,
   FoodItem,
+  HappyHourDiscount,
   InventoryItem,
   Invoice,
   KitchenOrder,
@@ -78,6 +79,7 @@ import {
 } from '@/mocks';
 import { STORAGE_KEYS } from '@/constants';
 import { generateId, generateOrderNumber, generateTicketNumber } from '@/utils';
+import { validateHappyHourDiscount } from '@/utils/happyHourDiscounts';
 
 export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
@@ -105,6 +107,7 @@ interface PlatformState {
   foodItems: FoodItem[];
   comboMeals: ComboMeal[];
   specialMenus: SpecialMenu[];
+  happyHourDiscounts: HappyHourDiscount[];
   orders: Order[];
   kitchenOrders: KitchenOrder[];
   deliveries: Delivery[];
@@ -187,6 +190,15 @@ interface PlatformState {
   updateSpecialMenu: (id: string, patch: Partial<Omit<SpecialMenu, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>) => ActionResult;
   deleteSpecialMenu: (id: string) => void;
   toggleSpecialMenuEnabled: (id: string) => ActionResult;
+  addHappyHourDiscount: (
+    discount: Omit<HappyHourDiscount, 'id' | 'createdAt' | 'updatedAt'>
+  ) => ActionResult<HappyHourDiscount>;
+  updateHappyHourDiscount: (
+    id: string,
+    patch: Partial<Omit<HappyHourDiscount, 'id' | 'restaurantId' | 'createdAt' | 'updatedAt'>>
+  ) => ActionResult;
+  deleteHappyHourDiscount: (id: string) => void;
+  toggleHappyHourDiscountEnabled: (id: string) => ActionResult;
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
@@ -292,6 +304,24 @@ const initialData = () => ({
       updatedAt: '2026-12-10T10:00:00.000Z',
     },
   ] as SpecialMenu[],
+  happyHourDiscounts: [
+    {
+      id: 'hh-1',
+      restaurantId: 'rest-1',
+      name: 'Afternoon Chai & Biryani Happy Hour',
+      description: '20% off signature dishes during mid-afternoon hours.',
+      targetType: 'items',
+      targetIds: ['food-1', 'food-2'],
+      discountType: 'percentage',
+      discountValue: 20,
+      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      startTime: '15:00',
+      endTime: '18:00',
+      isEnabled: true,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ] as HappyHourDiscount[],
   orders: MOCK_ORDERS,
   kitchenOrders: MOCK_KITCHEN_ORDERS,
   deliveries: MOCK_DELIVERIES,
@@ -1275,6 +1305,81 @@ export const usePlatformStore = create<PlatformState>()(
         };
       },
 
+      addHappyHourDiscount: (discount) => {
+        const candidate = {
+          ...discount,
+          name: discount.name.trim(),
+          description: discount.description?.trim() || undefined,
+        };
+        const err = validateHappyHourDiscount(
+          candidate,
+          get().happyHourDiscounts ?? [],
+          get().foodItems
+        );
+        if (err) return { ok: false, message: err };
+        const now = new Date().toISOString();
+        const created: HappyHourDiscount = {
+          ...candidate,
+          id: generateId('hh-'),
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((state) => ({
+          happyHourDiscounts: [created, ...(state.happyHourDiscounts ?? [])],
+        }));
+        return { ok: true, message: `Created Happy Hour discount "${created.name}"!`, data: created };
+      },
+
+      updateHappyHourDiscount: (id, patch) => {
+        const current = get().happyHourDiscounts ?? [];
+        const existing = current.find((d) => d.id === id);
+        if (!existing) return { ok: false, message: 'Happy Hour discount not found.' };
+        const merged = {
+          ...existing,
+          ...patch,
+          name: (patch.name ?? existing.name).trim(),
+          description: (patch.description ?? existing.description)?.trim() || undefined,
+        };
+        const err = validateHappyHourDiscount(merged, current, get().foodItems);
+        if (err) return { ok: false, message: err };
+        set((state) => ({
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).map((d) =>
+            d.id === id ? { ...merged, updatedAt: new Date().toISOString() } : d
+          ),
+        }));
+        return { ok: true, message: `Updated Happy Hour discount "${merged.name}"!` };
+      },
+
+      deleteHappyHourDiscount: (id) => {
+        set((state) => ({
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).filter((d) => d.id !== id),
+        }));
+      },
+
+      toggleHappyHourDiscountEnabled: (id) => {
+        const current = get().happyHourDiscounts ?? [];
+        const existing = current.find((d) => d.id === id);
+        if (!existing) return { ok: false, message: 'Happy Hour discount not found.' };
+        const nextEnabled = !existing.isEnabled;
+        if (nextEnabled) {
+          const err = validateHappyHourDiscount(
+            { ...existing, isEnabled: true },
+            current,
+            get().foodItems
+          );
+          if (err) return { ok: false, message: err };
+        }
+        set((state) => ({
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).map((d) =>
+            d.id === id ? { ...d, isEnabled: nextEnabled, updatedAt: new Date().toISOString() } : d
+          ),
+        }));
+        return {
+          ok: true,
+          message: `Happy Hour discount "${existing.name}" ${nextEnabled ? 'enabled' : 'disabled'}.`,
+        };
+      },
+
       toggleFoodFeatured: (id) => {
         const item = get().foodItems.find((f) => f.id === id);
         if (!item) return { ok: false, message: 'Menu item not found.' };
@@ -1358,7 +1463,20 @@ export const usePlatformStore = create<PlatformState>()(
       },
 
       deleteCategory: (id) => {
-        set((state) => ({ categories: state.categories.filter((c) => c.id !== id) }));
+        const nowIso = new Date().toISOString();
+        set((state) => ({
+          categories: state.categories.filter((c) => c.id !== id),
+          happyHourDiscounts: (state.happyHourDiscounts ?? []).map((d) =>
+            d.targetType === 'categories' && d.targetIds.includes(id)
+              ? {
+                  ...d,
+                  targetIds: d.targetIds.filter((tid) => tid !== id),
+                  isEnabled: d.targetIds.filter((tid) => tid !== id).length > 0 ? d.isEnabled : false,
+                  updatedAt: nowIso,
+                }
+              : d
+          ),
+        }));
       },
 
       updateInventoryQuantity: (id, delta) => {

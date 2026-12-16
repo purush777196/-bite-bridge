@@ -167,6 +167,7 @@ export function AdminOverviewSection({
   const [comparedRestaurantIds, setComparedRestaurantIds] = useState<string[]>(() =>
     restaurants.slice(0, 2).map((r) => r.id)
   );
+  const [cuisineSort, setCuisineSort] = useState<'orders' | 'revenue'>('orders');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -489,6 +490,25 @@ export function AdminOverviewSection({
         };
       });
   }, [comparedRestaurantIds, restaurants, filteredOrders]);
+
+  const cuisinePerformance = useMemo(() => {
+    const restMap = new Map(restaurants.map((r) => [r.id, r]));
+    const agg = new Map<string, { label: string; orders: number; revenue: number }>();
+    for (const o of filteredOrders) {
+      const rest = restMap.get(o.restaurantId);
+      if (!rest || rest.cuisine.length === 0) continue;
+      for (const c of rest.cuisine) {
+        const cur = agg.get(c) ?? { label: c, orders: 0, revenue: 0 };
+        cur.orders += 1;
+        cur.revenue += o.total;
+        agg.set(c, cur);
+      }
+    }
+    const sorted = Array.from(agg.values()).sort((a, b) =>
+      cuisineSort === 'revenue' ? b.revenue - a.revenue : b.orders - a.orders
+    );
+    return sorted.slice(0, 5);
+  }, [restaurants, filteredOrders, cuisineSort]);
 
   const recentOrders = useMemo(
     () =>
@@ -845,6 +865,76 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Cuisine Performance Analytics Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Cuisine Performance Analytics</h3>
+                <p className="text-xs text-slate-500">
+                  Top 5 cuisines for {DATE_RANGE_LABELS[dateRange].toLowerCase()}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={cuisineSort}
+                  onChange={(e) => setCuisineSort(e.target.value as typeof cuisineSort)}
+                  aria-label="Sort cuisine performance"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="orders">Most Orders</option>
+                  <option value="revenue">Highest Revenue</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('analytics')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+                >
+                  View All <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {cuisinePerformance.length === 0 ? (
+              <EmptyState
+                title="No cuisine performance data"
+                description="No orders with cuisine metadata match the selected date range."
+              />
+            ) : (
+              <div className="grid gap-6 lg:grid-cols-2">
+                <OrdersBarChart
+                  data={cuisinePerformance}
+                  dataKey={cuisineSort === 'revenue' ? 'revenue' : 'orders'}
+                />
+                <div className="space-y-2.5">
+                  {cuisinePerformance.map((c, idx) => {
+                    const pct =
+                      filteredOrders.length > 0
+                        ? Math.round((c.orders / filteredOrders.length) * 100)
+                        : 0;
+                    return (
+                      <div
+                        key={c.label}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3 text-xs dark:border-slate-800"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-[#F97316]">
+                            {idx + 1}
+                          </span>
+                          <div>
+                            <p className="font-semibold text-slate-900 dark:text-white">{c.label}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {c.orders} orders ({pct}%) • {formatCurrency(c.revenue)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Restaurant Performance Comparison Widget */}

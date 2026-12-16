@@ -102,6 +102,46 @@ export function DeliveryPartnerDashboardView() {
         </button>
       }
     >
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-orange-100/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-3.5">
+          {user?.avatar ? (
+            <img
+              src={user.avatar}
+              alt={user.name ?? 'Rider'}
+              className="h-12 w-12 rounded-full border border-orange-200 object-cover dark:border-slate-700"
+            />
+          ) : (
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-orange-50 text-[#F97316] dark:bg-orange-500/15">
+              <User className="h-5 w-5" />
+            </div>
+          )}
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-heading text-base font-bold text-slate-900 dark:text-white">
+                {user?.name ?? 'Delivery Partner'}
+              </h2>
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                ID: {partner.id}
+              </span>
+            </div>
+            <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+              <MapPin className="h-3.5 w-3.5 text-[#F97316]" />
+              {partner.currentZone ?? 'Bangalore Central'}
+            </p>
+          </div>
+        </div>
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+            partner.isOnline
+              ? 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-500/15'
+              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+          }`}
+        >
+          <span className={`h-2 w-2 rounded-full ${partner.isOnline ? 'bg-[#16A34A]' : 'bg-slate-400'}`} />
+          {partner.isOnline ? 'Online' : 'Offline'}
+        </span>
+      </div>
+
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KPICard title="Total Earnings" value={formatCurrency(partner.earnings)} subtitle="Includes tips & surge" icon={<IndianRupee className="h-5 w-5" />} accent="green" />
         <KPICard title="Completed Drops" value={partner.completedDeliveries} subtitle={`Of ${partner.totalDeliveries} assigned`} icon={<Package className="h-5 w-5" />} accent="orange" />

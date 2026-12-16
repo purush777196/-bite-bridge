@@ -27,6 +27,7 @@ import type {
   AuditLog,
   DeliveryPartner,
   Order,
+  Refund,
   Restaurant,
   Transaction,
   User,
@@ -42,6 +43,7 @@ interface AdminOverviewSectionProps {
   deliveryPartners: DeliveryPartner[];
   orders: Order[];
   transactions: Transaction[];
+  refunds?: Refund[];
   auditLogs: AuditLog[];
   onNavigateTab: (tabId: string) => void;
 }
@@ -152,6 +154,7 @@ export function AdminOverviewSection({
   deliveryPartners,
   orders,
   transactions,
+  refunds = [],
   auditLogs,
   onNavigateTab,
 }: AdminOverviewSectionProps) {
@@ -638,6 +641,43 @@ export function AdminOverviewSection({
     };
   }, [filteredOrders]);
 
+  const refundAnalytics = useMemo(() => {
+    const filtered = isInvalidCustomRange
+      ? []
+      : refunds.filter((r) =>
+          isWithinDateRange(r.createdAt, dateRange, referenceNow, customStart, customEnd)
+        );
+    const pending = filtered.filter((r) => r.status === 'pending').length;
+    const approved = filtered.filter((r) => r.status === 'approved').length;
+    const completed = filtered.filter((r) => r.status === 'processed').length;
+    const rejected = filtered.filter((r) => r.status === 'rejected').length;
+    const refundedAmount = filtered
+      .filter((r) => r.status === 'processed')
+      .reduce((s, r) => s + r.amount, 0);
+
+    const chartData = [
+      { name: 'Pending', value: pending },
+      { name: 'Approved', value: approved },
+      { name: 'Completed', value: completed },
+      { name: 'Rejected', value: rejected },
+    ].filter((d) => d.value > 0);
+
+    const recent = [...filtered]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 4);
+
+    return {
+      total: filtered.length,
+      pending,
+      approved,
+      completed,
+      rejected,
+      refundedAmount,
+      chartData,
+      recent,
+    };
+  }, [refunds, dateRange, referenceNow, customStart, customEnd, isInvalidCustomRange]);
+
   const recentOrders = useMemo(
     () =>
       [...filteredOrders]
@@ -993,6 +1033,72 @@ export function AdminOverviewSection({
                 />
               )}
             </div>
+          </div>
+
+          {/* Refund Analytics Widget */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-base font-bold">Refund Analytics</h3>
+                <p className="text-xs text-slate-500">
+                  {refundAnalytics.total} requests • {formatCurrency(refundAnalytics.refundedAmount)} completed refunds ({DATE_RANGE_LABELS[dateRange].toLowerCase()})
+                </p>
+              </div>
+              <Link
+                href="/finance"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#F97316] hover:underline"
+              >
+                View All <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            {refundAnalytics.total === 0 ? (
+              <EmptyState
+                title="No refund requests"
+                description="No refund records match the selected date range."
+              />
+            ) : (
+              <div className="grid gap-6 lg:grid-cols-2">
+                <CategoryPieChart data={refundAnalytics.chartData} />
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="rounded-xl border border-slate-100 p-2.5 dark:border-slate-800">
+                      <p className="text-[11px] text-slate-500">Pending</p>
+                      <p className="font-bold text-amber-600">{refundAnalytics.pending}</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-100 p-2.5 dark:border-slate-800">
+                      <p className="text-[11px] text-slate-500">Approved</p>
+                      <p className="font-bold text-sky-600">{refundAnalytics.approved}</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-100 p-2.5 dark:border-slate-800">
+                      <p className="text-[11px] text-slate-500">Completed</p>
+                      <p className="font-bold text-emerald-600">{refundAnalytics.completed}</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-100 p-2.5 dark:border-slate-800">
+                      <p className="text-[11px] text-slate-500">Rejected</p>
+                      <p className="font-bold text-rose-600">{refundAnalytics.rejected}</p>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {refundAnalytics.recent.map((r) => (
+                      <div
+                        key={r.id}
+                        className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800"
+                      >
+                        <div>
+                          <span className="font-semibold">{r.orderNumber}</span>
+                          <span className="ml-2 text-slate-500">{formatDate(r.createdAt)}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold">{formatCurrency(r.amount)}</span>
+                          <StatusBadge status={r.status} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Customer Retention Analytics Widget */}

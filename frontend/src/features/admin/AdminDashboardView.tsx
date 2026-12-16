@@ -55,6 +55,7 @@ export function AdminDashboardView() {
     deliveryPartners,
     orders,
     transactions,
+    refunds,
     supportTickets,
     auditLogs,
     settings,
@@ -229,6 +230,7 @@ export function AdminDashboardView() {
           deliveryPartners={deliveryPartners}
           orders={orders}
           transactions={transactions}
+          refunds={refunds}
           auditLogs={auditLogs}
           onNavigateTab={setActiveTab}
         />

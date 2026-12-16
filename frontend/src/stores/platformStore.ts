@@ -20,6 +20,7 @@ import type {
   Invoice,
   KitchenOrder,
   KitchenOrderStatus,
+  KitchenShift,
   KitchenStaffMember,
   LoyaltyReward,
   Notification,
@@ -107,6 +108,7 @@ interface PlatformState {
   deliveryZones: DeliveryZone[];
   inventory: InventoryItem[];
   kitchenStaff: KitchenStaffMember[];
+  kitchenShifts: KitchenShift[];
   coupons: Coupon[];
   campaigns: Campaign[];
   banners: PromotionalBanner[];
@@ -178,6 +180,9 @@ interface PlatformState {
   addInventoryItem: (item: Omit<InventoryItem, 'id' | 'lastRestocked' | 'status'>) => void;
   addKitchenStaff: (staff: Omit<KitchenStaffMember, 'id' | 'ordersPrepared' | 'avgPrepTime'>) => void;
   updateKitchenStaffStatus: (id: string, status: KitchenStaffMember['status']) => void;
+  addKitchenShift: (shift: Omit<KitchenShift, 'id'>) => ActionResult<KitchenShift>;
+  updateKitchenShift: (id: string, shift: Omit<KitchenShift, 'id'>) => ActionResult;
+  deleteKitchenShift: (id: string) => void;
   updateRestaurantProfile: (restaurantId: string, patch: Partial<Restaurant>) => void;
   replyToReview: (reviewId: string, userId: string, userName: string, comment: string) => void;
 
@@ -232,6 +237,35 @@ const initialData = () => ({
   deliveryZones: MOCK_DELIVERY_ZONES,
   inventory: MOCK_INVENTORY,
   kitchenStaff: MOCK_KITCHEN_STAFF,
+  kitchenShifts: [
+    {
+      id: 'shift-1',
+      staffId: 'ks-1',
+      staffName: 'Chef Arjun Kapoor',
+      shiftDate: new Date().toISOString().slice(0, 10),
+      shiftType: 'Morning',
+      startTime: '07:00',
+      endTime: '15:00',
+    },
+    {
+      id: 'shift-2',
+      staffId: 'ks-2',
+      staffName: 'Ramesh Nair',
+      shiftDate: new Date().toISOString().slice(0, 10),
+      shiftType: 'Afternoon',
+      startTime: '14:00',
+      endTime: '22:00',
+    },
+    {
+      id: 'shift-3',
+      staffId: 'ks-3',
+      staffName: 'Deepak Verma',
+      shiftDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+      shiftType: 'Night',
+      startTime: '22:00',
+      endTime: '06:00',
+    },
+  ] as KitchenShift[],
   coupons: MOCK_COUPONS,
   campaigns: MOCK_CAMPAIGNS,
   banners: MOCK_BANNERS,
@@ -254,6 +288,49 @@ const initialData = () => ({
   cart: [] as CartItem[],
   appliedCouponCode: null as string | null,
 });
+
+function toShiftIntervalMs(dateStr: string, startTime: string, endTime: string, shiftType: KitchenShift['shiftType']): [number, number] | null {
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!dateStr || !timeRe.test(startTime) || !timeRe.test(endTime)) return null;
+  const start = new Date(`${dateStr}T${startTime}:00`).getTime();
+  let end = new Date(`${dateStr}T${endTime}:00`).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  if (shiftType === 'Night' && endTime <= startTime) {
+    end += 24 * 60 * 60 * 1000;
+  }
+  return [start, end];
+}
+
+function validateShiftTimingAndOverlap(
+  candidate: Omit<KitchenShift, 'id'>,
+  existing: KitchenShift[],
+  ignoreId?: string
+): string | null {
+  if (!candidate.staffId || !candidate.staffName.trim()) return 'Select a kitchen staff member.';
+  if (!candidate.shiftDate) return 'Shift date is required.';
+  const interval = toShiftIntervalMs(candidate.shiftDate, candidate.startTime, candidate.endTime, candidate.shiftType);
+  if (!interval) return 'Enter valid shift start and end times.';
+  const [startMs, endMs] = interval;
+  if (endMs <= startMs) {
+    return candidate.shiftType === 'Night'
+      ? 'Shift duration must be greater than 0 minutes.'
+      : 'End time must be later than start time.';
+  }
+  if (endMs - startMs > 16 * 60 * 60 * 1000) {
+    return 'Shift length cannot exceed 16 hours.';
+  }
+
+  const conflict = existing.find((s) => {
+    if (s.id === ignoreId || s.staffId !== candidate.staffId) return false;
+    const other = toShiftIntervalMs(s.shiftDate, s.startTime, s.endTime, s.shiftType);
+    if (!other) return false;
+    return startMs < other[1] && endMs > other[0];
+  });
+  if (conflict) {
+    return `${candidate.staffName} already has an overlapping ${conflict.shiftType} shift on ${conflict.shiftDate} (${conflict.startTime}–${conflict.endTime}).`;
+  }
+  return null;
+}
 
 function createAudit(actorId: string, users: User[], action: string, targetType: string, targetId: string, details: string): AuditLog {
   const actor = users.find((u) => u.id === actorId);
@@ -947,6 +1024,29 @@ export const usePlatformStore = create<PlatformState>()(
       updateKitchenStaffStatus: (id, status) => {
         set((state) => ({
           kitchenStaff: state.kitchenStaff.map((s) => (s.id === id ? { ...s, status } : s)),
+        }));
+      },
+
+      addKitchenShift: (shift) => {
+        const error = validateShiftTimingAndOverlap(shift, get().kitchenShifts ?? []);
+        if (error) return { ok: false, message: error };
+        const created: KitchenShift = { ...shift, id: generateId('shift-') };
+        set((state) => ({ kitchenShifts: [...(state.kitchenShifts ?? []), created] }));
+        return { ok: true, message: `Scheduled ${shift.shiftType} shift for ${shift.staffName}.`, data: created };
+      },
+
+      updateKitchenShift: (id, shift) => {
+        const error = validateShiftTimingAndOverlap(shift, get().kitchenShifts ?? [], id);
+        if (error) return { ok: false, message: error };
+        set((state) => ({
+          kitchenShifts: (state.kitchenShifts ?? []).map((s) => (s.id === id ? { ...shift, id } : s)),
+        }));
+        return { ok: true, message: `Updated ${shift.shiftType} shift for ${shift.staffName}.` };
+      },
+
+      deleteKitchenShift: (id) => {
+        set((state) => ({
+          kitchenShifts: (state.kitchenShifts ?? []).filter((s) => s.id !== id),
         }));
       },
 

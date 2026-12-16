@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  CalendarDays,
   Check,
   CheckCircle2,
   ChefHat,
@@ -22,6 +23,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { OrdersBarChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
+import { StaffShiftScheduleSection } from './StaffShiftScheduleSection';
 import type { KitchenOrder, KitchenOrderStatus } from '@/types';
 
 const PREP_STATS = [
@@ -122,6 +124,7 @@ export function KitchenDashboardView() {
   const navItems: SidebarNavItem[] = [
     { id: 'board', label: 'Kanban Order Board', icon: <Kanban className="h-4 w-4" />, badge: pending.length + preparing.length },
     { id: 'prep-times', label: 'Prep Time Config', icon: <Timer className="h-4 w-4" /> },
+    { id: 'shifts', label: 'Staff Shifts', icon: <CalendarDays className="h-4 w-4" /> },
     { id: 'ingredients', label: 'Ingredients & Stock', icon: <Package className="h-4 w-4" />, badge: inventory.filter((i) => i.status !== 'in_stock').length },
     { id: 'stats', label: 'Kitchen Performance', icon: <BarChart3 className="h-4 w-4" /> },
     { id: 'profile', label: 'Staff Profile', icon: <User className="h-4 w-4" /> },
@@ -435,6 +438,8 @@ export function KitchenDashboardView() {
           </div>
         </div>
       )}
+
+      {activeTab === 'shifts' && <StaffShiftScheduleSection />}
 
       {activeTab === 'ingredients' && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

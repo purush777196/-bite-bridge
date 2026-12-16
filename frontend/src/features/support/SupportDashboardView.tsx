@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Send,
   Settings,
+  Star,
   UserCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -37,6 +38,7 @@ export function SupportDashboardView() {
     supportTickets,
     faqs,
     updateTicketStatus,
+    rateSupportTicket,
     assignTicket,
     addTicketMessage,
     addFAQ,
@@ -47,6 +49,8 @@ export function SupportDashboardView() {
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
   const [selectedTicketId, setSelectedTicketId] = useState<string>(supportTickets[0]?.id ?? '');
   const [chatInput, setChatInput] = useState('');
+  const [ratingInput, setRatingInput] = useState(0);
+  const [feedbackInput, setFeedbackInput] = useState('');
   const [faqSearch, setFaqSearch] = useState('');
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [newFaq, setNewFaq] = useState({ category: 'Orders' as FAQItem['category'], question: '', answer: '' });
@@ -183,6 +187,83 @@ export function SupportDashboardView() {
                       </select>
                     </div>
                   </div>
+
+                  {/* Customer Satisfaction Rating */}
+                  {(activeTicket.status === 'resolved' || activeTicket.status === 'closed') && (
+                    <div className="mt-4 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5 dark:border-amber-500/30 dark:bg-amber-500/10">
+                      {activeTicket.customerRating ? (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                              Customer Rating: {activeTicket.customerRating}/5 ★
+                            </span>
+                            {activeTicket.ratedAt && (
+                              <span className="text-[11px] text-slate-500">
+                                {formatDateTime(activeTicket.ratedAt)}
+                              </span>
+                            )}
+                          </div>
+                          {activeTicket.customerFeedback && (
+                            <p className="text-xs text-slate-600 dark:text-slate-300">
+                              &ldquo;{activeTicket.customerFeedback}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                              Rate Resolution (1–5 Stars)
+                            </span>
+                            <div className="flex items-center gap-1" role="group" aria-label="Star rating">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <button
+                                  key={star}
+                                  type="button"
+                                  onClick={() => setRatingInput(star)}
+                                  aria-label={`Rate ${star} star${star > 1 ? 's' : ''}`}
+                                  className="p-0.5 transition hover:scale-110"
+                                >
+                                  <Star
+                                    className={`h-4 w-4 ${
+                                      star <= ratingInput
+                                        ? 'fill-amber-400 text-amber-400'
+                                        : 'text-slate-300 dark:text-slate-600'
+                                    }`}
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={feedbackInput}
+                              onChange={(e) => setFeedbackInput(e.target.value)}
+                              placeholder="Optional feedback..."
+                              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#F97316] dark:border-slate-700 dark:bg-slate-800"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = rateSupportTicket(activeTicket.id, ratingInput, feedbackInput);
+                                if (res.ok) {
+                                  toast.success(res.message);
+                                  setRatingInput(0);
+                                  setFeedbackInput('');
+                                } else {
+                                  toast.error(res.message);
+                                }
+                              }}
+                              className="rounded-lg bg-[#F97316] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#EA580C]"
+                            >
+                              Submit Rating
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Simulated Chat Thread */}
                   <div className="my-4 max-h-80 space-y-3 overflow-y-auto pr-1">

@@ -210,6 +210,7 @@ interface PlatformState {
   updateRefundStatus: (refundId: string, status: RefundStatus, actorId: string, rejectionReason?: string) => void;
   addTicket: (ticket: { customerId: string; customerName: string; customerEmail: string; type: SupportTicket['type']; priority: TicketPriority; subject: string; description: string; relatedOrderId?: string }) => SupportTicket;
   updateTicketStatus: (ticketId: string, status: TicketStatus, resolution?: string) => void;
+  rateSupportTicket: (ticketId: string, rating: number, feedback?: string) => ActionResult;
   assignTicket: (ticketId: string, staffName: string) => void;
   addTicketMessage: (ticketId: string, message: { userId: string; userName: string; userRole: UserRole; message: string; isInternal?: boolean }) => void;
   addFAQ: (faq: Omit<FAQItem, 'id' | 'updatedAt'>) => void;
@@ -1540,6 +1541,37 @@ export const usePlatformStore = create<PlatformState>()(
               : t
           ),
         }));
+      },
+
+      rateSupportTicket: (ticketId, rating, feedback) => {
+        if (rating < 1 || rating > 5) {
+          return { ok: false, message: 'Please select a rating between 1 and 5 stars.' };
+        }
+        const existing = get().supportTickets.find((t) => t.id === ticketId);
+        if (!existing) {
+          return { ok: false, message: 'Ticket not found.' };
+        }
+        if (existing.status !== 'resolved' && existing.status !== 'closed') {
+          return { ok: false, message: 'Only resolved or closed tickets can be rated.' };
+        }
+        if (existing.customerRating) {
+          return { ok: false, message: 'Feedback has already been submitted for this ticket.' };
+        }
+        const now = new Date().toISOString();
+        set((state) => ({
+          supportTickets: state.supportTickets.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  customerRating: rating,
+                  customerFeedback: feedback?.trim() || undefined,
+                  ratedAt: now,
+                  updatedAt: now,
+                }
+              : t
+          ),
+        }));
+        return { ok: true, message: 'Thank you for rating your support experience!' };
       },
 
       assignTicket: (ticketId, staffName) => {

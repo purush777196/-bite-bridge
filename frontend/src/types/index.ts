@@ -435,6 +435,9 @@ export interface SupportTicket {
   assignedAt?: string;
   resolvedAt?: string;
   resolution?: string;
+  customerRating?: number;
+  customerFeedback?: string;
+  ratedAt?: string;
   messages: TicketMessage[];
   relatedOrderId?: string;
   relatedRestaurantId?: string;

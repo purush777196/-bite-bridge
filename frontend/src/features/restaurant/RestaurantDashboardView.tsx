@@ -8,6 +8,7 @@ import {
   Check,
   ChefHat,
   Clock,
+  Copy,
   Download,
   Edit3,
   IndianRupee,
@@ -37,8 +38,8 @@ import { ManageAddonsModal } from './ManageAddonsModal';
 import { HolidayManagementSection, getActiveHoliday } from './HolidayManagementSection';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
-import type { FoodItem, Order } from '@/types';
-import { exportToCSV, formatCurrency, formatDateTime } from '@/utils';
+import type { FoodCustomization, FoodItem, Order } from '@/types';
+import { exportToCSV, formatCurrency, formatDateTime, generateId } from '@/utils';
 
 const SALES_SERIES = [
   { label: 'Mon', revenue: 18400, orders: 34 },
@@ -103,8 +104,10 @@ export function RestaurantDashboardView() {
     price: 299,
     categoryId: categories.find((c) => c.restaurantId === restId)?.id ?? 'cat-1',
     isVeg: true,
+    isAvailable: true,
     preparationTime: 15,
     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
+    customizations: [] as FoodCustomization[],
   });
 
   const [newCatName, setNewCatName] = useState('');
@@ -234,28 +237,69 @@ export function RestaurantDashboardView() {
     },
   ];
 
+  const handleDuplicateMenuItem = (item: FoodItem) => {
+    const clonedCustomizations: FoodCustomization[] = (item.customizations ?? []).map((group) => ({
+      ...group,
+      id: generateId('cust-'),
+      options: group.options.map((opt) => ({
+        ...opt,
+        id: generateId('opt-'),
+      })),
+    }));
+    setEditingItem(null);
+    setItemForm({
+      name: `${item.name} (Copy)`,
+      description: item.description,
+      price: item.price,
+      categoryId: item.categoryId,
+      isVeg: item.isVeg,
+      isAvailable: false,
+      preparationTime: item.preparationTime,
+      image: item.image,
+      customizations: clonedCustomizations,
+    });
+    setItemModalOpen(true);
+  };
+
   const handleSaveMenuItem = () => {
-    if (!itemForm.name.trim()) {
+    const trimmedName = itemForm.name.trim();
+    if (!trimmedName) {
       toast.error('Dish name is required.');
       return;
     }
+    const numericPrice = Number(itemForm.price);
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      toast.error('Dish price must be greater than ₹0.');
+      return;
+    }
+    const numericPrep = Number(itemForm.preparationTime);
+    if (!Number.isFinite(numericPrep) || numericPrep < 1) {
+      toast.error('Preparation time must be at least 1 minute.');
+      return;
+    }
     if (editingItem) {
-      updateFoodItem(editingItem.id, itemForm);
-      toast.success(`Updated ${itemForm.name}`);
+      updateFoodItem(editingItem.id, {
+        ...itemForm,
+        name: trimmedName,
+        price: numericPrice,
+        preparationTime: numericPrep,
+      });
+      toast.success(`Updated ${trimmedName}`);
     } else {
       addFoodItem({
         restaurantId: restId,
         categoryId: itemForm.categoryId,
-        name: itemForm.name,
-        description: itemForm.description || 'Chef special house preparation.',
-        price: Number(itemForm.price),
-        image: itemForm.image,
+        name: trimmedName,
+        description: itemForm.description.trim() || 'Chef special house preparation.',
+        price: numericPrice,
+        image: itemForm.image.trim() || 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
         isVeg: itemForm.isVeg,
-        isAvailable: true,
-        preparationTime: Number(itemForm.preparationTime),
+        isAvailable: itemForm.isAvailable,
+        preparationTime: numericPrep,
+        customizations: itemForm.customizations,
         tags: ['House Special'],
       });
-      toast.success(`Added ${itemForm.name} to menu!`);
+      toast.success(`Added ${trimmedName} to menu!`);
     }
     setItemModalOpen(false);
   };
@@ -470,8 +514,10 @@ export function RestaurantDashboardView() {
                     price: 299,
                     categoryId: restCategories[0]?.id ?? 'cat-1',
                     isVeg: true,
+                    isAvailable: true,
                     preparationTime: 15,
                     image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=800&auto=format&fit=crop&q=80',
+                    customizations: [],
                   });
                   setItemModalOpen(true);
                 }}
@@ -531,6 +577,15 @@ export function RestaurantDashboardView() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => handleDuplicateMenuItem(item)}
+                        aria-label={`Duplicate ${item.name}`}
+                        title="Duplicate Dish"
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:border-[#F97316] hover:text-[#F97316] dark:border-slate-700"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           setEditingItem(item);
                           setItemForm({
@@ -539,8 +594,10 @@ export function RestaurantDashboardView() {
                             price: item.price,
                             categoryId: item.categoryId,
                             isVeg: item.isVeg,
+                            isAvailable: item.isAvailable,
                             preparationTime: item.preparationTime,
                             image: item.image,
+                            customizations: item.customizations ?? [],
                           });
                           setItemModalOpen(true);
                         }}
@@ -1107,8 +1164,29 @@ export function RestaurantDashboardView() {
             className="w-full rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700 dark:bg-slate-800"
           />
           <div className="grid grid-cols-2 gap-3">
+            <select
+              value={itemForm.categoryId}
+              onChange={(e) => setItemForm({ ...itemForm, categoryId: e.target.value })}
+              aria-label="Food category"
+              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+            >
+              {restCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+            <input
+              placeholder="Image URL"
+              value={itemForm.image}
+              onChange={(e) => setItemForm({ ...itemForm, image: e.target.value })}
+              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <input
               type="number"
+              min={1}
               placeholder="Price (INR)"
               value={itemForm.price}
               onChange={(e) => setItemForm({ ...itemForm, price: Number(e.target.value) })}
@@ -1116,21 +1194,39 @@ export function RestaurantDashboardView() {
             />
             <input
               type="number"
+              min={1}
               placeholder="Prep mins"
               value={itemForm.preparationTime}
               onChange={(e) => setItemForm({ ...itemForm, preparationTime: Number(e.target.value) })}
               className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={itemForm.isVeg}
-              onChange={(e) => setItemForm({ ...itemForm, isVeg: e.target.checked })}
-              className="accent-[#16A34A]"
-            />
-            Pure Vegetarian Dish
-          </label>
+          <div className="flex flex-wrap items-center gap-4 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={itemForm.isVeg}
+                onChange={(e) => setItemForm({ ...itemForm, isVeg: e.target.checked })}
+                className="accent-[#16A34A]"
+              />
+              Pure Vegetarian Dish
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={itemForm.isAvailable}
+                onChange={(e) => setItemForm({ ...itemForm, isAvailable: e.target.checked })}
+                className="accent-[#F97316]"
+              />
+              Available Now
+            </label>
+          </div>
+          {itemForm.customizations.length > 0 && (
+            <p className="rounded-xl bg-orange-50/70 px-3 py-2 text-xs font-medium text-[#F97316] dark:bg-orange-500/10">
+              Includes {itemForm.customizations.length} copied variant/addon group(s) (
+              {itemForm.customizations.reduce((s, g) => s + g.options.length, 0)} options).
+            </p>
+          )}
           <button
             type="button"
             onClick={handleSaveMenuItem}

@@ -389,8 +389,10 @@ export function DeliveryPartnerDashboardView() {
                         <path d="M0 40 H320 M0 90 H320 M0 140 H320 M70 0 V180 M160 0 V180 M250 0 V180" stroke="#334155" strokeWidth="1" />
                         <path d="M55 130 Q 140 40 265 55" stroke="#F97316" strokeWidth="4" strokeDasharray="6 4" fill="none" />
                         <circle cx="55" cy="130" r="8" fill="#F97316" />
+                        <text x="42" y="150" fill="#FDBA74" fontSize="10" fontWeight="600">Pickup</text>
                         <circle cx="170" cy="70" r="7" fill="#FACC15" />
                         <circle cx="265" cy="55" r="8" fill="#16A34A" />
+                        <text x="242" y="42" fill="#86EFAC" fontSize="10" fontWeight="600">Drop-off</text>
                       </svg>
                       <div className="relative z-10 flex items-center justify-between">
                         <span className="rounded-full bg-slate-900/90 px-2.5 py-1 text-[11px] font-bold text-[#FACC15]">

@@ -188,6 +188,41 @@ export function DeliveryManagerDashboardView() {
             searchPlaceholder="Search order number..."
             searchFilter={(d, q) => d.orderNumber.toLowerCase().includes(q)}
           />
+
+          {/* Available Riders */}
+          <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-3 font-heading text-base font-bold text-slate-900 dark:text-white">
+              Available Riders ({onlinePartners.length})
+            </h2>
+            {onlinePartners.length === 0 ? (
+              <EmptyState
+                title="No riders available"
+                description="All delivery partners are currently offline."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {onlinePartners.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {getPartnerName(p.id)}
+                      </p>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        {p.currentZone ?? 'Bangalore Central'}
+                      </p>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-[#16A34A] dark:bg-emerald-500/15">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                      Online
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

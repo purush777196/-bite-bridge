@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import type {
   Address,
   AuditLog,
+  AvailabilitySchedule,
   Campaign,
   CartItem,
   Coupon,
@@ -163,6 +164,7 @@ interface PlatformState {
   updateFoodItem: (id: string, patch: Partial<FoodItem>) => void;
   deleteFoodItem: (id: string) => void;
   toggleFoodAvailability: (id: string) => void;
+  updateFoodAvailabilitySchedule: (id: string, schedule: AvailabilitySchedule | undefined) => void;
   addCategory: (cat: Omit<FoodCategory, 'id'>) => void;
   deleteCategory: (id: string) => void;
   updateInventoryQuantity: (id: string, delta: number) => void;
@@ -778,6 +780,14 @@ export const usePlatformStore = create<PlatformState>()(
         set((state) => ({
           foodItems: state.foodItems.map((f) =>
             f.id === id ? { ...f, isAvailable: !f.isAvailable, updatedAt: new Date().toISOString() } : f
+          ),
+        }));
+      },
+
+      updateFoodAvailabilitySchedule: (id, schedule) => {
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id ? { ...f, availabilitySchedule: schedule, updatedAt: new Date().toISOString() } : f
           ),
         }));
       },

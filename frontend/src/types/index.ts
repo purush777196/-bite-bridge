@@ -92,6 +92,15 @@ export interface FoodCategory {
   isActive: boolean;
 }
 
+export type Weekday = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+
+export interface AvailabilitySchedule {
+  alwaysAvailable: boolean;
+  days: Weekday[];
+  startTime: string;
+  endTime: string;
+}
+
 export interface FoodItem {
   id: string;
   restaurantId: string;
@@ -104,6 +113,7 @@ export interface FoodItem {
   images?: string[];
   isVeg: boolean;
   isAvailable: boolean;
+  availabilitySchedule?: AvailabilitySchedule;
   preparationTime: number;
   calories?: number;
   allergens?: string[];

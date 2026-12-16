@@ -30,8 +30,10 @@ import { FoodItemModal } from '@/components/ui/FoodItemModal';
 import { Modal } from '@/components/ui/Modal';
 import { ReviewsAndLoyaltySection } from '@/features/customer/ReviewsAndLoyaltySection';
 import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
+import { DietaryPreferencesBar } from '@/features/customer/DietaryPreferencesBar';
 import { RecentSearchBar } from '@/features/customer/RecentSearchBar';
 import { TrendingFoodSection } from '@/features/customer/TrendingFoodSection';
+import { matchesDietaryPreferences, type DietaryPreference } from '@/lib/dietaryPreferences';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { Address, FoodItem, PaymentMethod } from '@/types';
@@ -77,6 +79,7 @@ export function CustomerDashboardView() {
   const [selectedCuisine, setSelectedCuisine] = useState('All');
   const [maxPrice, setMaxPrice] = useState(600);
   const [minRating, setMinRating] = useState(0);
+  const [dietaryPrefs, setDietaryPrefs] = useState<DietaryPreference[]>([]);
   const [apiCatalogCounts, setApiCatalogCounts] = useState<{ restaurants: number; items: number } | null>(null);
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
@@ -157,13 +160,14 @@ export function CustomerDashboardView() {
       if (selectedRestId && f.restaurantId !== selectedRestId) return false;
       if (f.price > maxPrice) return false;
       if (f.rating < minRating) return false;
+      if (!matchesDietaryPreferences(f, dietaryPrefs, restaurants)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return f.name.toLowerCase().includes(q) || f.description.toLowerCase().includes(q);
       }
       return true;
     });
-  }, [foodItems, selectedRestId, maxPrice, minRating, searchQuery]);
+  }, [foodItems, selectedRestId, maxPrice, minRating, dietaryPrefs, restaurants, searchQuery]);
 
   // Cart Totals
   const cartSubtotal = cart.reduce((sum, item) => {
@@ -256,6 +260,11 @@ export function CustomerDashboardView() {
             userId={user?.id ?? 'user-customer-1'}
             currentQuery={searchQuery}
             onSelectQuery={setSearchQuery}
+          />
+          <DietaryPreferencesBar
+            userId={user?.id ?? 'user-customer-1'}
+            selected={dietaryPrefs}
+            onChange={setDietaryPrefs}
           />
           <AiMealConcierge
             foodItems={foodItems}

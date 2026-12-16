@@ -170,6 +170,8 @@ interface PlatformState {
   updateFoodItem: (id: string, patch: Partial<FoodItem>) => void;
   deleteFoodItem: (id: string) => void;
   toggleFoodAvailability: (id: string) => void;
+  toggleFoodFeatured: (id: string) => ActionResult;
+  updateFoodFeaturedPriority: (id: string, priority: number) => ActionResult;
   updateFoodAvailabilitySchedule: (id: string, schedule: AvailabilitySchedule | undefined) => void;
   bulkUpdateFoodPrices: (updates: { id: string; price: number }[]) => void;
   updateFoodCustomizations: (id: string, customizations: FoodCustomization[]) => void;
@@ -198,7 +200,7 @@ interface PlatformState {
   updateDeliveryZone: (id: string, patch: Partial<DeliveryZone>) => void;
 
   // Admin, Finance, Support & Marketing
-  toggleUserActive: (userId: string, actorId: string) => void;
+  toggleUserActive: (userId: string, actorId: string) => ActionResult;
   verifyRestaurant: (restaurantId: string, verified: boolean, actorId: string) => void;
   updateRestaurantCommission: (restaurantId: string, commissionRate: number, actorId: string) => void;
   verifyDeliveryPartner: (partnerId: string, verified: boolean, actorId: string) => void;
@@ -208,6 +210,7 @@ interface PlatformState {
   updateRefundStatus: (refundId: string, status: RefundStatus, actorId: string, rejectionReason?: string) => void;
   addTicket: (ticket: { customerId: string; customerName: string; customerEmail: string; type: SupportTicket['type']; priority: TicketPriority; subject: string; description: string; relatedOrderId?: string }) => SupportTicket;
   updateTicketStatus: (ticketId: string, status: TicketStatus, resolution?: string) => void;
+  rateSupportTicket: (ticketId: string, rating: number, feedback?: string) => ActionResult;
   assignTicket: (ticketId: string, staffName: string) => void;
   addTicketMessage: (ticketId: string, message: { userId: string; userName: string; userRole: UserRole; message: string; isInternal?: boolean }) => void;
   addFAQ: (faq: Omit<FAQItem, 'id' | 'updatedAt'>) => void;
@@ -645,21 +648,30 @@ export const usePlatformStore = create<PlatformState>()(
 
       submitReview: ({ userId, userName, restaurantId, orderId, rating, comment }) => {
         const now = new Date().toISOString();
-        const newReview: Review = {
-          id: generateId('rev-'),
-          userId,
-          userName,
-          restaurantId,
-          orderId,
-          rating,
-          comment,
-          createdAt: now,
-          updatedAt: now,
-        };
-        set((state) => ({
-          reviews: [newReview, ...state.reviews],
-          orders: state.orders.map((o) => (o.id === orderId ? { ...o, rating, review: comment } : o)),
-        }));
+        set((state) => {
+          const existing = state.reviews.find((r) => r.orderId === orderId);
+          const nextReviews = existing
+            ? state.reviews.map((r) => (r.orderId === orderId ? { ...r, rating, comment, updatedAt: now } : r))
+            : [
+                {
+                  id: generateId('rev-'),
+                  userId,
+                  userName,
+                  restaurantId,
+                  orderId,
+                  rating,
+                  comment,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+                ...state.reviews,
+              ];
+          return {
+            reviews: nextReviews,
+            loyaltyPoints: existing ? state.loyaltyPoints : state.loyaltyPoints + 25,
+            orders: state.orders.map((o) => (o.id === orderId ? { ...o, rating, review: comment } : o)),
+          };
+        });
       },
 
       restaurantAcceptOrder: (orderId, actorId) => {
@@ -916,7 +928,14 @@ export const usePlatformStore = create<PlatformState>()(
       updateFoodItem: (id, patch) => {
         set((state) => ({
           foodItems: state.foodItems.map((f) =>
-            f.id === id ? { ...f, ...patch, updatedAt: new Date().toISOString() } : f
+            f.id === id
+              ? {
+                  ...f,
+                  ...patch,
+                  isFeatured: patch.isAvailable === false ? false : (patch.isFeatured ?? f.isFeatured),
+                  updatedAt: new Date().toISOString(),
+                }
+              : f
           ),
         }));
       },
@@ -927,10 +946,64 @@ export const usePlatformStore = create<PlatformState>()(
 
       toggleFoodAvailability: (id) => {
         set((state) => ({
+          foodItems: state.foodItems.map((f) => {
+            if (f.id !== id) return f;
+            const nextAvailable = !f.isAvailable;
+            return {
+              ...f,
+              isAvailable: nextAvailable,
+              isFeatured: nextAvailable ? f.isFeatured : false,
+              updatedAt: new Date().toISOString(),
+            };
+          }),
+        }));
+      },
+
+      toggleFoodFeatured: (id) => {
+        const item = get().foodItems.find((f) => f.id === id);
+        if (!item) return { ok: false, message: 'Menu item not found.' };
+        const nextFeatured = !item.isFeatured;
+        if (nextFeatured && !item.isAvailable) {
+          return {
+            ok: false,
+            message: `Cannot feature "${item.name}" while it is unavailable.`,
+          };
+        }
+        set((state) => ({
           foodItems: state.foodItems.map((f) =>
-            f.id === id ? { ...f, isAvailable: !f.isAvailable, updatedAt: new Date().toISOString() } : f
+            f.id === id
+              ? {
+                  ...f,
+                  isFeatured: nextFeatured,
+                  featuredPriority: nextFeatured ? f.featuredPriority ?? 1 : f.featuredPriority,
+                  updatedAt: new Date().toISOString(),
+                }
+              : f
           ),
         }));
+        return {
+          ok: true,
+          message: nextFeatured
+            ? `${item.name} marked as Featured!`
+            : `${item.name} removed from Featured items.`,
+        };
+      },
+
+      updateFoodFeaturedPriority: (id, priority) => {
+        if (!Number.isFinite(priority) || priority < 1 || priority > 99) {
+          return { ok: false, message: 'Display priority must be between 1 and 99.' };
+        }
+        const rounded = Math.round(priority);
+        const item = get().foodItems.find((f) => f.id === id);
+        if (!item) return { ok: false, message: 'Menu item not found.' };
+        set((state) => ({
+          foodItems: state.foodItems.map((f) =>
+            f.id === id
+              ? { ...f, featuredPriority: rounded, updatedAt: new Date().toISOString() }
+              : f
+          ),
+        }));
+        return { ok: true, message: `Updated ${item.name} featured priority to #${rounded}.` };
       },
 
       updateFoodAvailabilitySchedule: (id, schedule) => {
@@ -1293,21 +1366,32 @@ export const usePlatformStore = create<PlatformState>()(
 
       toggleUserActive: (userId, actorId) => {
         const target = get().users.find((u) => u.id === userId);
-        if (!target) return;
+        if (!target) return { ok: false, message: 'User account not found.' };
+        if (userId === actorId && target.isActive) {
+          return { ok: false, message: 'You cannot suspend your own administrator account.' };
+        }
+        const nextActive = !target.isActive;
+        const nextStatus: User['accountStatus'] = nextActive ? 'active' : 'suspended';
         set((state) => ({
-          users: state.users.map((u) => (u.id === userId ? { ...u, isActive: !u.isActive } : u)),
+          users: state.users.map((u) =>
+            u.id === userId ? { ...u, isActive: nextActive, accountStatus: nextStatus } : u
+          ),
           auditLogs: [
             createAudit(
               actorId,
               state.users,
-              target.isActive ? 'SUSPENDED_USER' : 'ACTIVATED_USER',
+              nextActive ? 'ACTIVATED_USER' : 'SUSPENDED_USER',
               'User',
               userId,
-              `${target.isActive ? 'Suspended' : 'Activated'} account ${target.email}`
+              `${nextActive ? 'Reactivated' : 'Suspended'} demo account ${target.email}`
             ),
             ...state.auditLogs,
           ],
         }));
+        return {
+          ok: true,
+          message: `${target.name} has been ${nextActive ? 'reactivated' : 'suspended'}.`,
+        };
       },
 
       verifyRestaurant: (restaurantId, verified, actorId) => {
@@ -1457,6 +1541,37 @@ export const usePlatformStore = create<PlatformState>()(
               : t
           ),
         }));
+      },
+
+      rateSupportTicket: (ticketId, rating, feedback) => {
+        if (rating < 1 || rating > 5) {
+          return { ok: false, message: 'Please select a rating between 1 and 5 stars.' };
+        }
+        const existing = get().supportTickets.find((t) => t.id === ticketId);
+        if (!existing) {
+          return { ok: false, message: 'Ticket not found.' };
+        }
+        if (existing.status !== 'resolved' && existing.status !== 'closed') {
+          return { ok: false, message: 'Only resolved or closed tickets can be rated.' };
+        }
+        if (existing.customerRating) {
+          return { ok: false, message: 'Feedback has already been submitted for this ticket.' };
+        }
+        const now = new Date().toISOString();
+        set((state) => ({
+          supportTickets: state.supportTickets.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  customerRating: rating,
+                  customerFeedback: feedback?.trim() || undefined,
+                  ratedAt: now,
+                  updatedAt: now,
+                }
+              : t
+          ),
+        }));
+        return { ok: true, message: 'Thank you for rating your support experience!' };
       },
 
       assignTicket: (ticketId, staffName) => {

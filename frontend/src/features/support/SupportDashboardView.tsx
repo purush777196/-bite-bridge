@@ -10,11 +10,12 @@ import {
   MessageSquare,
   Send,
   Settings,
+  Star,
   UserCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DashboardLayout, type SidebarNavItem } from '@/components/layout/DashboardLayout';
-import { KPICard } from '@/components/ui/States';
+import { KPICard, EmptyState } from '@/components/ui/States';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { OrdersBarChart } from '@/components/charts/Charts';
 import { useAuthStore } from '@/stores/authStore';
@@ -37,6 +38,7 @@ export function SupportDashboardView() {
     supportTickets,
     faqs,
     updateTicketStatus,
+    rateSupportTicket,
     assignTicket,
     addTicketMessage,
     addFAQ,
@@ -47,6 +49,10 @@ export function SupportDashboardView() {
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
   const [selectedTicketId, setSelectedTicketId] = useState<string>(supportTickets[0]?.id ?? '');
   const [chatInput, setChatInput] = useState('');
+  const [ratingInput, setRatingInput] = useState(0);
+  const [feedbackInput, setFeedbackInput] = useState('');
+  const [faqSearch, setFaqSearch] = useState('');
+  const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [newFaq, setNewFaq] = useState({ category: 'Orders' as FAQItem['category'], question: '', answer: '' });
 
   const openTickets = supportTickets.filter((t) => t.status === 'open');
@@ -182,6 +188,83 @@ export function SupportDashboardView() {
                     </div>
                   </div>
 
+                  {/* Customer Satisfaction Rating */}
+                  {(activeTicket.status === 'resolved' || activeTicket.status === 'closed') && (
+                    <div className="mt-4 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5 dark:border-amber-500/30 dark:bg-amber-500/10">
+                      {activeTicket.customerRating ? (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                              Customer Rating: {activeTicket.customerRating}/5 ★
+                            </span>
+                            {activeTicket.ratedAt && (
+                              <span className="text-[11px] text-slate-500">
+                                {formatDateTime(activeTicket.ratedAt)}
+                              </span>
+                            )}
+                          </div>
+                          {activeTicket.customerFeedback && (
+                            <p className="text-xs text-slate-600 dark:text-slate-300">
+                              &ldquo;{activeTicket.customerFeedback}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                              Rate Resolution (1–5 Stars)
+                            </span>
+                            <div className="flex items-center gap-1" role="group" aria-label="Star rating">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <button
+                                  key={star}
+                                  type="button"
+                                  onClick={() => setRatingInput(star)}
+                                  aria-label={`Rate ${star} star${star > 1 ? 's' : ''}`}
+                                  className="p-0.5 transition hover:scale-110"
+                                >
+                                  <Star
+                                    className={`h-4 w-4 ${
+                                      star <= ratingInput
+                                        ? 'fill-amber-400 text-amber-400'
+                                        : 'text-slate-300 dark:text-slate-600'
+                                    }`}
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={feedbackInput}
+                              onChange={(e) => setFeedbackInput(e.target.value)}
+                              placeholder="Optional feedback..."
+                              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#F97316] dark:border-slate-700 dark:bg-slate-800"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = rateSupportTicket(activeTicket.id, ratingInput, feedbackInput);
+                                if (res.ok) {
+                                  toast.success(res.message);
+                                  setRatingInput(0);
+                                  setFeedbackInput('');
+                                } else {
+                                  toast.error(res.message);
+                                }
+                              }}
+                              className="rounded-lg bg-[#F97316] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#EA580C]"
+                            >
+                              Submit Rating
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Simulated Chat Thread */}
                   <div className="my-4 max-h-80 space-y-3 overflow-y-auto pr-1">
                     {activeTicket.messages.map((m) => (
@@ -265,23 +348,65 @@ export function SupportDashboardView() {
               + Add FAQ
             </button>
           </div>
+          <div className="rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <input
+              type="search"
+              value={faqSearch}
+              onChange={(e) => setFaqSearch(e.target.value)}
+              placeholder="Search FAQs by question or answer..."
+              aria-label="Search FAQs"
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs outline-none focus:border-[#F97316] dark:border-slate-700 dark:bg-slate-800"
+            />
+          </div>
           <div className="space-y-3">
-            {faqs.map((f) => (
-              <div key={f.id} className="flex items-start justify-between gap-4 rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                <div>
-                  <span className="text-xs font-bold text-[#F97316]">{f.category}</span>
-                  <h3 className="mt-1 font-heading text-sm font-bold">{f.question}</h3>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{f.answer}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => toggleFAQPublished(f.id)}
-                  className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold text-white ${f.isPublished ? 'bg-[#16A34A]' : 'bg-slate-500'}`}
-                >
-                  {f.isPublished ? 'Published' : 'Hidden'}
-                </button>
-              </div>
-            ))}
+            {(() => {
+              const q = faqSearch.trim().toLowerCase();
+              const filteredFaqs = q
+                ? faqs.filter(
+                    (f) =>
+                      f.question.toLowerCase().includes(q) ||
+                      f.answer.toLowerCase().includes(q)
+                  )
+                : faqs;
+              if (filteredFaqs.length === 0) {
+                return (
+                  <EmptyState
+                    title="No matching FAQs"
+                    description="Try a different keyword or clear your search."
+                  />
+                );
+              }
+              return filteredFaqs.map((f) => {
+                const isOpen = openFaqId === f.id;
+                return (
+                  <div key={f.id} className="rounded-2xl border border-orange-100 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="flex items-start justify-between gap-4">
+                      <button
+                        type="button"
+                        onClick={() => setOpenFaqId(isOpen ? null : f.id)}
+                        aria-expanded={isOpen}
+                        className="flex-1 text-left"
+                      >
+                        <span className="text-xs font-bold text-[#F97316]">{f.category}</span>
+                        <h3 className="mt-1 font-heading text-sm font-bold">{f.question}</h3>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFAQPublished(f.id)}
+                        className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold text-white ${f.isPublished ? 'bg-[#16A34A]' : 'bg-slate-500'}`}
+                      >
+                        {f.isPublished ? 'Published' : 'Hidden'}
+                      </button>
+                    </div>
+                    {isOpen && (
+                      <p className="mt-2 border-t border-slate-100 pt-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                        {f.answer}
+                      </p>
+                    )}
+                  </div>
+                );
+              });
+            })()}
           </div>
         </div>
       )}

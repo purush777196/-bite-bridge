@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Award,
@@ -28,6 +28,8 @@ import { OrderTimeline } from '@/components/ui/OrderTimeline';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { FoodItemModal } from '@/components/ui/FoodItemModal';
 import { Modal } from '@/components/ui/Modal';
+import { ReviewsAndLoyaltySection } from '@/features/customer/ReviewsAndLoyaltySection';
+import { AiMealConcierge } from '@/features/customer/AiMealConcierge';
 import { useAuthStore } from '@/stores/authStore';
 import { usePlatformStore } from '@/stores/platformStore';
 import type { Address, FoodItem, PaymentMethod } from '@/types';
@@ -51,6 +53,7 @@ export function CustomerDashboardView() {
     favoriteRestaurantIds,
     favoriteFoodIds,
     notifications,
+    reviews,
     settings,
     updateCartQuantity,
     removeFromCart,
@@ -72,6 +75,7 @@ export function CustomerDashboardView() {
   const [selectedCuisine, setSelectedCuisine] = useState('All');
   const [maxPrice, setMaxPrice] = useState(600);
   const [minRating, setMinRating] = useState(0);
+  const [apiCatalogCounts, setApiCatalogCounts] = useState<{ restaurants: number; items: number } | null>(null);
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
 
@@ -107,6 +111,25 @@ export function CustomerDashboardView() {
   const activeOrders = myOrders.filter((o) => !['delivered', 'cancelled', 'refunded'].includes(o.status));
   const pastOrders = myOrders.filter((o) => ['delivered', 'cancelled', 'refunded'].includes(o.status));
   const myNotifs = notifications.filter((n) => n.userId === (user?.id ?? 'user-customer-1'));
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      cuisine: selectedCuisine,
+      maxPrice: String(maxPrice),
+      minRating: String(minRating),
+    });
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    if (selectedRestId) params.set('restaurantId', selectedRestId);
+
+    fetch(`/api/customer/catalog?${params.toString()}`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) setApiCatalogCounts({ restaurants: data.totalRestaurants, items: data.totalItems });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [selectedCuisine, maxPrice, minRating, searchQuery, selectedRestId]);
 
   const cuisines = useMemo(() => {
     const s = new Set<string>(['All']);
@@ -172,6 +195,12 @@ export function CustomerDashboardView() {
     { id: 'history', label: 'Order History', icon: <History className="h-4 w-4" /> },
     { id: 'favorites', label: 'Favorites', icon: <Heart className="h-4 w-4" /> },
     { id: 'addresses', label: 'Addresses', icon: <MapPin className="h-4 w-4" /> },
+    {
+      id: 'reviews',
+      label: 'Ratings & Reviews',
+      icon: <Star className="h-4 w-4" />,
+      badge: pastOrders.filter((o) => o.status === 'delivered' && !o.rating).length,
+    },
     { id: 'rewards', label: 'Loyalty & Rewards', icon: <Award className="h-4 w-4" /> },
     { id: 'notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" />, badge: myNotifs.filter((n) => !n.isRead).length },
     { id: 'settings', label: 'Profile & Settings', icon: <Settings className="h-4 w-4" /> },
@@ -221,6 +250,11 @@ export function CustomerDashboardView() {
       {/* Discover & Menu */}
       {activeTab === 'discover' && (
         <div className="space-y-6">
+          <AiMealConcierge
+            foodItems={foodItems}
+            restaurants={restaurants}
+            onSelectFood={(item) => setSelectedFood(item)}
+          />
           {/* Category Pills & Filters */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center gap-2">
@@ -256,6 +290,11 @@ export function CustomerDashboardView() {
                 <option value={4.5}>4.5★+</option>
                 <option value={4.8}>4.8★+</option>
               </select>
+              {apiCatalogCounts && (
+                <span className="rounded-lg bg-orange-50 px-2 py-1 text-[11px] font-medium text-[#F97316] dark:bg-orange-500/15">
+                  {apiCatalogCounts.restaurants} kitchens • {apiCatalogCounts.items} dishes
+                </span>
+              )}
             </div>
           </div>
 
@@ -763,6 +802,23 @@ export function CustomerDashboardView() {
             ))}
           </div>
         </div>
+      )}
+
+      {/* Ratings & Reviews */}
+      {activeTab === 'reviews' && (
+        <ReviewsAndLoyaltySection
+          reviews={reviews}
+          restaurants={restaurants}
+          pastOrders={pastOrders}
+          loyaltyPoints={loyaltyPoints}
+          currentUserId={user?.id ?? 'user-customer-1'}
+          onRateOrder={(orderId) => {
+            setReviewOrderId(orderId);
+            setReviewRating(5);
+            setReviewComment('');
+          }}
+          onOpenRewards={() => setActiveTab('rewards')}
+        />
       )}
 
       {/* Loyalty Rewards */}

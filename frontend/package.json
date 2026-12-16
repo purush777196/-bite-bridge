@@ -6,9 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --import ./tests/register-alias.mjs --test ./tests/customer-marketing.test.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.10.0",
     "@hookform/resolvers": "^7.0.20",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
